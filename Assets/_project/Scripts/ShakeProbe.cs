@@ -20,14 +20,23 @@ public class ShakeProbe : MonoBehaviour
     bool _hasLate, _hasRender;
     float _maxLate, _maxRender, _maxVcamGap, _minDt = float.MaxValue, _maxDt, _timer;
 
+    /// <summary>
+    /// Caches the attached camera and subscribes to the render pipeline callback.
+    /// </summary>
     void OnEnable()
     {
         _camera = GetComponent<Camera>();
         RenderPipelineManager.beginCameraRendering += OnBeginCamera;
     }
 
+    /// <summary>
+    /// Unsubscribes from the render pipeline callback.
+    /// </summary>
     void OnDisable() { RenderPipelineManager.beginCameraRendering -= OnBeginCamera; }
 
+    /// <summary>
+    /// Finds and caches the player ship transform when it has not been assigned.
+    /// </summary>
     bool FindShip()
     {
         if (_ship != null) return true;
@@ -38,6 +47,9 @@ public class ShakeProbe : MonoBehaviour
     }
 
     // Se ejecuta después de CameraManager (misma cola de beginCameraRendering).
+    /// <summary>
+    /// Measures frame-to-frame camera movement in ship-local space immediately before rendering.
+    /// </summary>
     void OnBeginCamera(ScriptableRenderContext ctx, Camera cam)
     {
         if (cam != _camera || !FindShip()) return;
@@ -47,6 +59,9 @@ public class ShakeProbe : MonoBehaviour
         _hasRender = true;
     }
 
+    /// <summary>
+    /// Samples camera alignment and frame timing, then writes a periodic diagnostic report.
+    /// </summary>
     void LateUpdate()
     {
         if (!FindShip()) return;

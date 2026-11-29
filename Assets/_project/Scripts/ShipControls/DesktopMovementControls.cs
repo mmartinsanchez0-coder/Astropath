@@ -9,6 +9,9 @@ public class DesktopMovementControls: MovementControlsBase
 
      private InputAction _thrustAction;
 
+     /// <summary>
+     /// Binds the input action used to read keyboard thrust and braking.
+     /// </summary>
      public void BindActions(InputAction thrustAction)
      {
          _thrustAction = thrustAction;

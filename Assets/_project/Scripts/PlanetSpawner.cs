@@ -13,6 +13,9 @@ public class PlanetSpawner : MonoBehaviour
 
     GameObject _currentPlanet;
 
+    /// <summary>
+    /// Spawns the configured planet a fixed distance ahead of the ship and logs an error if either reference is missing.
+    /// </summary>
     void Start()
     {
         if (_planetPrefab == null || _ship == null)

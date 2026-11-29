@@ -9,12 +9,18 @@ public sealed class Sun2ParticleEffect : MonoBehaviour
 {
     [SerializeField] Material _particleMaterial;
 
+    /// <summary>
+    /// Creates two particle layers for the solar prominences and corona sparks.
+    /// </summary>
     void Awake()
     {
         CreateLayer("Solar Prominences", 850f, 1.4f, 0.075f, 0.012f, 0.035f, 1800, 0.2f, 0.5f);
         CreateLayer("Solar Corona Sparks", 420f, 2.4f, 0.026f, 0.005f, 0.016f, 1400, 0.11f, 0.3f);
     }
 
+    /// <summary>
+    /// Builds a looping solar particle layer with the supplied emission, motion and size settings.
+    /// </summary>
     void CreateLayer(string layerName, float emissionRate, float lifetime, float speed,
                      float minSize, float maxSize, int maxParticles, float noiseStrength, float noiseFrequency)
     {
@@ -65,6 +71,9 @@ public sealed class Sun2ParticleEffect : MonoBehaviour
         particles.Play();
     }
 
+    /// <summary>
+    /// Builds the lifetime color and opacity gradient for the solar particles.
+    /// </summary>
     static Gradient CreateFlameGradient()
     {
         Gradient gradient = new Gradient();

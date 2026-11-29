@@ -1,10 +1,11 @@
 {
-    "name": "NewAssembly",
+    "name": "Spaceship",
     "rootNamespace": "",
     "references": [
         "GUID:75469ad4d38634e559750d17036d5f7c",
         "GUID:4307f53044263cf4b835bd812fc161a4",
-        "GUID:df380645f10b7bc4b97d4f5eb6303d95"
+        "GUID:df380645f10b7bc4b97d4f5eb6303d95",
+        "GUID:1e9e6a6080d3e3441a254c341ee2d1a0"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

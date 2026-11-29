@@ -31,6 +31,24 @@ public class SolarSystemManager : MonoBehaviour
     [Header("Prefabs (el nombre del prefab = nombre del cuerpo: Sun, Mercury, ..., Triton)")]
     [SerializeField] List<GameObject> _prefabs = new List<GameObject>();
 
+    [Header("Anillo de Saturno")]
+    [SerializeField] AsteroidField _saturnRingPrefab;
+    [SerializeField, Min(1f)] float _saturnRingSpeed = 330f;
+    const float AsteroidSlowMargin = 650f;
+    const float ShipAsteroidCollisionRadius = 4f;
+    const float SaturnRingVisibleDistance = 300000f;
+    const float BeltVisibleDistance = 8500f;
+    const float BeltSpeed = 650f;
+    readonly List<AsteroidZone> _asteroidZones = new List<AsteroidZone>();
+
+    class AsteroidZone
+    {
+        public AsteroidField field;
+        public Body center;
+        public float speed;
+        public bool isBelt;
+    }
+
     [Header("Tiempo")]
     [Tooltip("Vacío = fecha de hoy. Formato: 2026-10-29 12:00")]
     [SerializeField] string _startDateUtc = "";
@@ -115,6 +133,8 @@ public class SolarSystemManager : MonoBehaviour
     FlightSequence _flightSequence;
     ShipController _shipController;
     Renderer[] _shipRenderers;
+    bool[] _shipRendererStates;
+    bool _shipDestroyed;
     CameraManager _cameraManager;
     Body _sequencePlanet;
     string _lastLandedBodyId;
@@ -124,25 +144,47 @@ public class SolarSystemManager : MonoBehaviour
     string _missionResultMessage;
     bool _missionSucceeded;
     bool _restartMissionRequested;
+    double _asteroidResultAt;
+    bool _asteroidCrashInBelt;
     bool _restoreKinematic;
     double _sequenceStartTime;
     double _sequenceDuration;
     double _sequenceStartX, _sequenceStartY, _sequenceStartZ;
     double _sequenceTargetX, _sequenceTargetY, _sequenceTargetZ;
     Quaternion _sequenceStartRotation, _sequenceTargetRotation;
+    const float TakeoffTurnLead = 0.045f;
+    const float TakeoffTurnTail = 0.11f;
+    const float TakeoffFlybySpeed = 75f;
+    float _takeoffPassTime;
+    float _takeoffPassDistance;
+    float _takeoffFlybySlope;
     Vector3 _launchDirection;
     double _previousShipWorldX, _previousShipWorldY, _previousShipWorldZ;
     bool _hasPreviousShipWorldPosition;
 
     public bool ShowFlightHud => _flightSequence == FlightSequence.FreeFlight &&
                                  (_cameraManager == null || !_cameraManager.IsFollowCameraActive);
+    public bool CanAbandonMobileMission => _flightSequence == FlightSequence.Takeoff ||
+        _flightSequence == FlightSequence.FreeFlight || _flightSequence == FlightSequence.Landing;
+
+    /// <summary>
+    /// Requests a return to the level selection screen if a mission is in progress.
+    /// </summary>
+    public void AbandonMobileMission()
+    {
+        if (CanAbandonMobileMission) StartAnotherMission();
+    }
 
     /// <summary>Posición del Sol en coordenadas de la escena (para orientar la luz).</summary>
     public Vector3 SunScenePosition { get { return new Vector3((float)(-_ox), (float)(-_oy), (float)(-_oz)); } }
 
+    /// <summary>
+    /// Initializes the UI and cameras, resolves the player ship, registers celestial bodies and creates asteroid zones.
+    /// </summary>
     void Awake()
     {
         Instance = this;
+        if (Application.platform == RuntimePlatform.Android) gameObject.AddComponent<MobileExitMenu>();
         CreateFlightStatusOverlay();
         _missionPanel = MissionPanel.Create(transform);
         _intro = IntroSequence.Create(transform);
@@ -153,14 +195,20 @@ public class SolarSystemManager : MonoBehaviour
         }
         if (FindAnyObjectByType<CockpitHud>() == null) gameObject.AddComponent<CockpitHud>();
 
-        if (_ship == null)
+        _shipController = _ship != null ? _ship.GetComponent<ShipController>() : null;
+        if (_shipController == null)
         {
-            ShipController shipController = FindAnyObjectByType<ShipController>();
-            if (shipController != null) _ship = shipController.transform;
+            _shipController = FindAnyObjectByType<ShipController>() ??
+                FindAnyObjectByType<ShipController>(FindObjectsInactive.Include);
         }
-        if (_ship != null) _shipController = _ship.GetComponent<ShipController>();
-        if (_ship != null) _shipRenderers = _ship.GetComponentsInChildren<Renderer>(true);
-        if (_shipBody == null && _ship != null) _shipBody = _ship.GetComponent<Rigidbody>();
+        if (_shipController != null)
+        {
+            _ship = _shipController.transform;
+            if (!_ship.gameObject.activeSelf) _ship.gameObject.SetActive(true);
+            _shipRenderers = _ship.GetComponentsInChildren<Renderer>(true);
+            _shipRendererStates = new bool[_shipRenderers.Length];
+            if (_shipBody == null) _shipBody = _ship.GetComponent<Rigidbody>();
+        }
         GameObject cameraManagerObject = GameObject.Find("CameraManager");
         _cameraManager = cameraManagerObject != null
             ? cameraManagerObject.GetComponent<CameraManager>()
@@ -192,9 +240,37 @@ public class SolarSystemManager : MonoBehaviour
         foreach (var p in SolarSystemData.Planets) AddBody(p.Id, p.DiameterKm, prefabByName, p, null);
         foreach (var m in SolarSystemData.Moons) AddBody(m.Id, m.DiameterKm, prefabByName, null, m);
 
+        if (_saturnRingPrefab != null)
+        {
+            Body saturn = _byId["Saturn"];
+            float radius = Mathf.Max((float)saturn.diameterUnits * 1.35f,
+                (float)saturn.diameterUnits * 1.04f + _landingApproachDistance + 1800f);
+            AddAsteroidZone(saturn, radius, _saturnRingSpeed, false);
+            Body sun = _byId["Sun"];
+            AddAsteroidZone(sun, 2.20f * (float)SolarSystemData.AuToUnits, BeltSpeed, true);
+            AddAsteroidZone(sun, 2.65f * (float)SolarSystemData.AuToUnits, BeltSpeed, true);
+            AddAsteroidZone(sun, 3.10f * (float)SolarSystemData.AuToUnits, BeltSpeed, true);
+        }
+
         _startDays = ParseStartDays();
     }
 
+    /// <summary>
+    /// Instantiates an asteroid field and configures it as a streamed belt band or Saturn's ring.
+    /// </summary>
+    void AddAsteroidZone(Body center, float radius, float speed, bool isBelt)
+    {
+        AsteroidField field = Instantiate(_saturnRingPrefab, transform);
+        field.name = isBelt ? "Cinturón de asteroides" : "Anillo de Saturno";
+        if (isBelt) field.ConfigureBeltBand(radius);
+        else field.ConfigureSaturnRing(radius);
+        field.gameObject.SetActive(false);
+        _asteroidZones.Add(new AsteroidZone { field = field, center = center, speed = speed, isBelt = isBelt });
+    }
+
+    /// <summary>
+    /// Registers a celestial body and associates it with the prefab of the same name when available.
+    /// </summary>
     void AddBody(string id, double diameterKm, Dictionary<string, GameObject> prefabs,
                  SolarSystemData.Planet planet, SolarSystemData.Moon moon)
     {
@@ -211,9 +287,12 @@ public class SolarSystemManager : MonoBehaviour
         _byId[id] = b;
     }
 
+    /// <summary>
+    /// Verifies that the player ship is active, places it at Earth and opens the mission briefing.
+    /// </summary>
     void Start()
     {
-        if (_ship == null)
+        if (_shipController == null || !_ship.gameObject.activeInHierarchy)
         {
             Debug.LogError("SolarSystemManager: no se encontró una nave con ShipController en la escena.");
             enabled = false;
@@ -223,13 +302,33 @@ public class SolarSystemManager : MonoBehaviour
         BeginMissionBriefing();
     }
 
+    /// <summary>
+    /// Processes restart and crash-result requests, advances the solar system in free flight and checks for arrivals.
+    /// </summary>
     void Update()
     {
+        if (MobileExitMenu.BlocksInput)
+        {
+            if (_asteroidResultAt > 0.0) _asteroidResultAt += Time.unscaledDeltaTime;
+            return;
+        }
+
         if (_restartMissionRequested)
         {
             _restartMissionRequested = false;
             RestartMissionNow();
             return;
+        }
+
+        if (_asteroidResultAt > 0.0 && Time.unscaledTimeAsDouble >= _asteroidResultAt)
+        {
+            _asteroidResultAt = 0.0;
+            _missionPanel?.ShowResult(false, _missionResultHeading, _missionResultMessage,
+                _asteroidCrashInBelt ? "DATO CURIOSO · CINTURÓN DE ASTEROIDES" : "DATO CURIOSO · SATURNO",
+                _asteroidCrashInBelt ? "Ceres es el objeto más grande del cinturón principal." :
+                    MissionContent.RandomFact("Saturn"), StartAnotherMission, ExitGame);
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
         }
 
         if (_flightStatusPanel != null && !string.IsNullOrEmpty(_flightMessage) && Time.time > _flightMessageUntil)
@@ -251,6 +350,105 @@ public class SolarSystemManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Calculates the lowest approach speed limit imposed by the nearby asteroid zones.
+    /// </summary>
+    /// <param name="shipPosition">The ship's position in scene coordinates.</param>
+    /// <param name="deltaTime">The current frame duration in seconds.</param>
+    /// <returns>The speed limit in Unity units per second, or positive infinity outside free flight or when no asteroid zones are configured.</returns>
+    public float GetAsteroidSpeedLimit(Vector3 shipPosition, float deltaTime)
+    {
+        if (_flightSequence != FlightSequence.FreeFlight)
+            return float.PositiveInfinity;
+
+        float approachRate = Mathf.Min(6f, 0.8f / Mathf.Max(deltaTime, 0.001f));
+        float limit = float.PositiveInfinity;
+        foreach (AsteroidZone zone in _asteroidZones)
+        {
+            double distance = DistanceFromAsteroids(zone, shipPosition);
+            limit = Mathf.Min(limit, zone.speed + (float)Math.Max(0.0, distance - AsteroidSlowMargin) * approachRate);
+        }
+        return limit;
+    }
+
+    /// <summary>
+    /// Computes a conservative distance from the asteroid zone using its radial width and the ship's height above the orbital plane.
+    /// </summary>
+    double DistanceFromAsteroids(AsteroidZone zone, Vector3 scenePosition)
+    {
+        double x = _ox + scenePosition.x - zone.center.x;
+        double y = _oy + scenePosition.y - zone.center.y;
+        double z = _oz + scenePosition.z - zone.center.z;
+        double radialGap = Math.Abs(Math.Sqrt(x * x + z * z) - zone.field.Radius) - zone.field.HalfWidth;
+        return Math.Max(radialGap, Math.Abs(y));
+    }
+
+    /// <summary>
+    /// Sweeps the requested ship movement against nearby asteroid fields and starts the crash sequence at the first contact.
+    /// </summary>
+    /// <param name="start">The start of the movement in scene coordinates.</param>
+    /// <param name="end">The proposed end of the movement in scene coordinates.</param>
+    /// <param name="impact">The ship position at the first impact, in scene coordinates.</param>
+    /// <returns>True if the movement hit an asteroid and began the crash sequence.</returns>
+    public bool TryHitAsteroid(Vector3 start, Vector3 end, out Vector3 impact)
+    {
+        impact = default;
+        if (_flightSequence != FlightSequence.FreeFlight) return false;
+
+        float reach = AsteroidSlowMargin + Vector3.Distance(start, end);
+        foreach (AsteroidZone zone in _asteroidZones)
+        {
+            if (DistanceFromAsteroids(zone, start) > reach) continue;
+            Vector3 center = BodyScenePosition(zone.center);
+            if (!zone.field.TryHit(start - center, end - center, ShipAsteroidCollisionRadius,
+                out Vector3 localImpact, out Asteroid asteroid)) continue;
+
+            impact = center + localImpact;
+            Transform anchor = zone.field.transform;
+            anchor.position = center;
+            anchor.gameObject.SetActive(true);
+            BeginAsteroidCrash(impact, asteroid, zone);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Applies free-flight travel to the double-precision world origin so the ship stays close to the scene origin.
+    /// </summary>
+    /// <param name="ship">The transform requesting movement.</param>
+    /// <param name="destination">The proposed ship position in scene coordinates.</param>
+    /// <returns>True if this manager applied the movement for the player ship during free flight.</returns>
+    public bool MoveFreeFlightShip(Transform ship, Vector3 destination)
+    {
+        if (ship != _ship || _flightSequence != FlightSequence.FreeFlight) return false;
+
+        // Integrate flight into the double-precision origin. The ship and its cameras
+        // stay close to zero even when the ship covers thousands of units per frame.
+        _ox += destination.x;
+        _oy += destination.y;
+        _oz += destination.z;
+        Vector3 oldPosition = ship.position;
+        if (oldPosition != Vector3.zero)
+        {
+            ship.position = Vector3.zero;
+            if (_shipBody != null) _shipBody.position = Vector3.zero;
+            CinemachineCore.OnTargetObjectWarped(ship, -oldPosition);
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Converts a celestial body's absolute position to floating-origin scene coordinates.
+    /// </summary>
+    Vector3 BodyScenePosition(Body body)
+    {
+        return new Vector3((float)(body.x - _ox), (float)(body.y - _oy), (float)(body.z - _oz));
+    }
+
+    /// <summary>
+    /// Creates the canvas, panel and text used for temporary flight status messages.
+    /// </summary>
     void CreateFlightStatusOverlay()
     {
         GameObject canvasObject = new GameObject("Flight Status Overlay");
@@ -305,6 +503,9 @@ public class SolarSystemManager : MonoBehaviour
         _flightStatusPanel.SetActive(false);
     }
 
+    /// <summary>
+    /// Shows a flight status message until its display time elapses.
+    /// </summary>
     void ShowFlightStatus(string message, float duration)
     {
         _flightMessage = message;
@@ -324,6 +525,9 @@ public class SolarSystemManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Parses the configured UTC start time or uses the current time, then converts it to days since the orbital epoch.
+    /// </summary>
     double ParseStartDays()
     {
         DateTime when = DateTime.UtcNow;
@@ -340,6 +544,9 @@ public class SolarSystemManager : MonoBehaviour
         return (when - j2000).TotalDays;
     }
 
+    /// <summary>
+    /// Computes absolute planet and moon positions and optionally flattens them to the flight plane.
+    /// </summary>
     void ComputeUniverse(double planetDays, double moonDays)
     {
         foreach (Body b in _bodies)
@@ -367,6 +574,9 @@ public class SolarSystemManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Places the ship above Earth's configured launch site and resets the scene origin and rigidbody at that point.
+    /// </summary>
     void PlaceShipAtEarth()
     {
         ComputeUniverse(_startDays, _startDays);
@@ -403,6 +613,9 @@ public class SolarSystemManager : MonoBehaviour
         Physics.SyncTransforms();
     }
 
+    /// <summary>
+    /// Starts the automatic Earth departure and calculates the fixed camera position and timing for the flyby.
+    /// </summary>
     void BeginTakeoff(Body earth)
     {
         double radius = GetDisplayedRadius(earth);
@@ -451,15 +664,24 @@ public class SolarSystemManager : MonoBehaviour
         s01 = Mathf.Clamp(s01, 0.1f, 0.92f);
         Vector3 pathDirection = path.normalized;
         Vector3 pathSide = Vector3.Cross(pathDirection, Vector3.up).normalized;
-        Vector3 cameraPosition = startScene + path * s01 + pathSide * 35f;
+        Vector3 flybyOffset = pathSide * 35f;
+        Vector3 cameraPosition = startScene + path * s01 + flybyOffset;
         Quaternion cameraRotation = Quaternion.LookRotation(earthScene - cameraPosition, Vector3.up);
-        _cameraManager?.StartTakeoffCameraShot(cameraPosition, cameraRotation);
+        _takeoffPassDistance = s01;
+        float originalPassTime = 0.5f - Mathf.Sin(Mathf.Asin(1f - 2f * s01) / 3f);
+        _takeoffPassTime = Mathf.Clamp(originalPassTime, 0.42f, 0.60f);
+        _takeoffFlybySlope = Mathf.Min(TakeoffFlybySpeed * (float)_sequenceDuration / Mathf.Max(1f, path.magnitude),
+            s01, 1f - s01);
+        _cameraManager?.StartTakeoffCameraShot(cameraPosition, cameraRotation, flybyOffset);
     }
 
     // Intersección del segmento p0->p1 (movimiento de la nave en un paso de física) con una
     // esfera. Devuelve true si la nave ENTRA en la esfera durante el paso (aunque termine
     // muy dentro de ella) y t (0..1) es la fracción del segmento en la que cruza la superficie.
     // Solo cuenta si la nave se está acercando.
+    /// <summary>
+    /// Tests whether a movement segment enters a sphere while approaching it and reports the fraction where entry occurs.
+    /// </summary>
     static bool SegmentEntersSphere(double p0x, double p0y, double p0z,
                                     double p1x, double p1y, double p1z,
                                     double cx, double cy, double cz,
@@ -480,6 +702,9 @@ public class SolarSystemManager : MonoBehaviour
         return t <= 1.0;
     }
 
+    /// <summary>
+    /// Tests the ship's travel against the Sun and planetary approach spheres and starts the appropriate sequence.
+    /// </summary>
     void TryBeginBodyLanding()
     {
         if (_ship == null) return;
@@ -565,6 +790,9 @@ public class SolarSystemManager : MonoBehaviour
         if (nearest != null) BeginLanding(nearest, entryX, entryY, entryZ);
     }
 
+    /// <summary>
+    /// Calculates the landing path and duration, then places the exterior camera for the approach.
+    /// </summary>
     void BeginLanding(Body planet, double shipX, double shipY, double shipZ)
     {
         double dx = shipX - planet.x;
@@ -618,6 +846,9 @@ public class SolarSystemManager : MonoBehaviour
         _cameraManager?.StartLandingCameraShot(cameraPosition, cameraRotation);
     }
 
+    /// <summary>
+    /// Disables the ship, plays the solar explosion and opens the failed mission result.
+    /// </summary>
     void BeginSunExplosion(Body sun, Vector3 shipScenePosition)
     {
         if (_flightSequence != FlightSequence.FreeFlight) return;
@@ -627,16 +858,7 @@ public class SolarSystemManager : MonoBehaviour
         if (outward.sqrMagnitude < 0.001f) outward = -_ship.forward;
         else outward.Normalize();
 
-        if (_shipController != null) _shipController.SetFlightControlsEnabled(false);
-        if (_shipBody != null)
-        {
-            _shipBody.linearVelocity = Vector3.zero;
-            _shipBody.angularVelocity = Vector3.zero;
-            _shipBody.isKinematic = true;
-        }
-        if (_shipRenderers != null)
-            foreach (Renderer shipRenderer in _shipRenderers)
-                if (shipRenderer != null) shipRenderer.enabled = false;
+        DisableDestroyedShip();
 
         SpawnShipExplosion(shipScenePosition);
         _missionSucceeded = false;
@@ -659,26 +881,76 @@ public class SolarSystemManager : MonoBehaviour
         ForceFollowCamera();
     }
 
-    void SpawnShipExplosion(Vector3 scenePosition)
+    /// <summary>
+    /// Plays one explosion at the impact point and frames it from a nearby exterior camera before showing the failed result.
+    /// </summary>
+    void BeginAsteroidCrash(Vector3 position, Asteroid asteroid, AsteroidZone zone)
+    {
+        _flightSequence = FlightSequence.MissionComplete;
+        DisableDestroyedShip();
+        if (asteroid != null)
+            asteroid.TryPlayExplosion(position, zone.field.transform);
+        _missionSucceeded = false;
+        _missionResultHeading = "NAVE DESTRUIDA";
+        _asteroidCrashInBelt = zone.isBelt;
+        _missionResultMessage = zone.isBelt ? "La nave ha chocado en el cinturón de asteroides." :
+            "La nave ha chocado con un asteroide del anillo de Saturno.";
+        _asteroidResultAt = Time.unscaledTimeAsDouble + 2.5;
+        ShowFlightStatus("Nave destruida", 2.5f);
+
+        Vector3 offset = -_ship.forward * 35f + _ship.right * 22f + Vector3.up * 9f;
+        _cameraManager?.SetUserCameraSwitchingEnabled(false);
+        _cameraManager?.StartLandingCameraShot(position + offset, Quaternion.LookRotation(-offset), cut: true);
+    }
+
+    /// <summary>
+    /// Locks flight controls, stops any dynamic rigidbody and hides the ship renderers while saving their previous states.
+    /// </summary>
+    void DisableDestroyedShip()
+    {
+        _shipDestroyed = true;
+        _shipController?.SetFlightControlsEnabled(false);
+        if (_shipBody != null && !_shipBody.isKinematic)
+        {
+            _shipBody.linearVelocity = Vector3.zero;
+            _shipBody.angularVelocity = Vector3.zero;
+            _shipBody.isKinematic = true;
+        }
+        if (_shipRenderers == null) return;
+        for (int i = 0; i < _shipRenderers.Length; i++)
+        {
+            Renderer renderer = _shipRenderers[i];
+            if (renderer == null) continue;
+            _shipRendererStates[i] = renderer.enabled;
+            renderer.enabled = false;
+        }
+    }
+
+    /// <summary>
+    /// Creates and plays the procedural ship explosion with an optional scale and transform anchor.
+    /// </summary>
+    void SpawnShipExplosion(Vector3 scenePosition, float scale = 1f, Transform anchor = null)
     {
         GameObject explosionObject = new GameObject("Ship Explosion");
-        explosionObject.transform.SetParent(transform, true);
+        explosionObject.transform.SetParent(anchor != null ? anchor : transform, true);
         explosionObject.transform.position = scenePosition;
         ParticleSystem particles = explosionObject.AddComponent<ParticleSystem>();
+        particles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         ParticleSystem.MainModule main = particles.main;
+        main.playOnAwake = false;
         main.duration = 1.6f;
         main.loop = false;
         main.startLifetime = new ParticleSystem.MinMaxCurve(1.2f, 2.4f);
-        main.startSpeed = new ParticleSystem.MinMaxCurve(120f, 600f);
-        main.startSize = new ParticleSystem.MinMaxCurve(12f, 55f);
+        main.startSpeed = new ParticleSystem.MinMaxCurve(120f * scale, 600f * scale);
+        main.startSize = new ParticleSystem.MinMaxCurve(12f * scale, 55f * scale);
         main.startColor = new ParticleSystem.MinMaxGradient(new Color(1f, 0.42f, 0.08f, 1f));
-        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        main.simulationSpace = anchor != null ? ParticleSystemSimulationSpace.Local : ParticleSystemSimulationSpace.World;
         ParticleSystem.EmissionModule emission = particles.emission;
         emission.rateOverTime = 0f;
         emission.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)120) });
         ParticleSystem.ShapeModule shape = particles.shape;
         shape.shapeType = ParticleSystemShapeType.Sphere;
-        shape.radius = 16f;
+        shape.radius = 16f * scale;
         shape.radiusThickness = 0.75f;
 
         ParticleSystemRenderer particleRenderer = particles.GetComponent<ParticleSystemRenderer>();
@@ -698,11 +970,17 @@ public class SolarSystemManager : MonoBehaviour
         Destroy(explosionObject, 5f);
     }
 
+    /// <summary>
+    /// Returns the configured visual enlargement for moons and dwarf planets, or the default scale for other bodies.
+    /// </summary>
     float DisplayScale(Body b)
     {
         return (b.moon != null || MissionContent.IsDwarfPlanet(b.id)) ? Mathf.Max(1f, _moonDisplayScale) : 1f;
     }
 
+    /// <summary>
+    /// Estimates the body's visible radius using its configured diameter and active renderer bounds.
+    /// </summary>
     double GetDisplayedRadius(Body body)
     {
         double displayScale = DisplayScale(body);
@@ -720,11 +998,17 @@ public class SolarSystemManager : MonoBehaviour
         return radius;
     }
 
+    /// <summary>
+    /// Returns the atmospheric capture height for the specified visible radius, including the minimum height.
+    /// </summary>
     double GetAtmosphereHeight(double displayedRadius)
     {
         return Math.Max(displayedRadius * _atmosphereHeightFactor, 100.0);
     }
 
+    /// <summary>
+    /// Records the automatic flight path, timing and rotations, then locks pilot controls and initializes the exterior view.
+    /// </summary>
     void BeginFlightSequence(FlightSequence sequence, Body planet,
                              double targetX, double targetY, double targetZ,
                              Quaternion targetRotation, float duration)
@@ -763,11 +1047,19 @@ public class SolarSystemManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Advances the automatic flight and camera motion, then starts free flight or shows the landing outcome at completion.
+    /// </summary>
     void UpdateFlightSequence()
     {
         double elapsed = Time.timeAsDouble - _sequenceStartTime;
         float progress = Mathf.Clamp01((float)(elapsed / _sequenceDuration));
-        float easedProgress = progress * progress * (3f - 2f * progress);
+        bool isTakeoff = _flightSequence == FlightSequence.Takeoff;
+        float turnStart = _takeoffPassTime - TakeoffTurnLead;
+        float turnEnd = _takeoffPassTime + TakeoffTurnTail;
+        float easedProgress = isTakeoff
+            ? GetTakeoffPathProgress(progress, turnStart, turnEnd)
+            : Mathf.SmoothStep(0f, 1f, progress);
         double absoluteX = _sequenceStartX + (_sequenceTargetX - _sequenceStartX) * easedProgress;
         double absoluteY = _sequenceStartY + (_sequenceTargetY - _sequenceStartY) * easedProgress;
         double absoluteZ = _sequenceStartZ + (_sequenceTargetZ - _sequenceStartZ) * easedProgress;
@@ -782,8 +1074,11 @@ public class SolarSystemManager : MonoBehaviour
         _ship.rotation = rotation;
         if (_shipBody != null) _shipBody.rotation = rotation;
 
-        if (_flightSequence == FlightSequence.Takeoff)
-            _cameraManager?.UpdateTakeoffCameraShot(localPosition, progress);
+        if (isTakeoff)
+            _cameraManager?.UpdateTakeoffCameraShot(localPosition,
+                Mathf.InverseLerp(turnStart, turnEnd, progress),
+                Mathf.InverseLerp(_takeoffPassTime, turnEnd, progress),
+                Mathf.InverseLerp(_takeoffPassTime, 1f, progress));
 
         if (progress < 1f) return;
 
@@ -817,7 +1112,7 @@ public class SolarSystemManager : MonoBehaviour
         if (_cameraManager != null)
         {
             _cameraManager.EndFixedExternalShot();
-            _cameraManager.ShowCockpitCamera();
+            _cameraManager.ShowCockpitCamera(cut: true);
             _cameraManager.SetUserCameraSwitchingEnabled(true);
         }
         _hasPreviousShipWorldPosition = false;
@@ -825,11 +1120,40 @@ public class SolarSystemManager : MonoBehaviour
         _sequencePlanet = null;
     }
 
+    /// <summary>
+    /// Computes normalized distance along the takeoff path with a slower interval around the camera flyby.
+    /// </summary>
+    float GetTakeoffPathProgress(float time, float turnStart, float turnEnd)
+    {
+        // Ease into and out of the flyby while matching its speed at both ends.
+        float startDistance = _takeoffPassDistance - TakeoffTurnLead * _takeoffFlybySlope;
+        float endDistance = _takeoffPassDistance + TakeoffTurnTail * _takeoffFlybySlope;
+        if (time < turnStart)
+        {
+            float t = time / turnStart;
+            return Mathf.SmoothStep(0f, startDistance, t) + turnStart * _takeoffFlybySlope * t * t * (t - 1f);
+        }
+        if (time <= turnEnd)
+            return _takeoffPassDistance + (time - _takeoffPassTime) * _takeoffFlybySlope;
+
+        float remaining = 1f - turnEnd;
+        float approach = (time - turnEnd) / remaining;
+        float easing = 1f - approach;
+        return Mathf.SmoothStep(endDistance, 1f, approach) +
+            remaining * _takeoffFlybySlope * approach * easing * easing;
+    }
+
+    /// <summary>
+    /// Selects the exterior follow camera when a camera manager is available.
+    /// </summary>
     void ForceFollowCamera()
     {
         if (_cameraManager != null) _cameraManager.ShowFollowCamera();
     }
 
+    /// <summary>
+    /// Resets briefings and flight controls, frames Earth and starts the intro or difficulty selection.
+    /// </summary>
     void BeginMissionBriefing()
     {
         _missionResultHeading = null;
@@ -864,6 +1188,9 @@ public class SolarSystemManager : MonoBehaviour
         else ShowLevelSelect();
     }
 
+    /// <summary>
+    /// Opens the difficulty selector when the game is in the briefing state.
+    /// </summary>
     void ShowLevelSelect()
     {
         if (_flightSequence != FlightSequence.MissionBriefing) return;
@@ -871,6 +1198,9 @@ public class SolarSystemManager : MonoBehaviour
     }
 
     // Nivel 1: planetas. Nivel 2: + satélites principales. Nivel 3: cualquier cuerpo celeste.
+    /// <summary>
+    /// Filters candidate destinations by level and range, then chooses a target and presents its clues.
+    /// </summary>
     void OnLevelSelected(int level)
     {
         if (_flightSequence != FlightSequence.MissionBriefing) return;
@@ -906,6 +1236,9 @@ public class SolarSystemManager : MonoBehaviour
         _missionPanel?.ShowBriefing(_missionKind, _missionHints, AcceptMission);
     }
 
+    /// <summary>
+    /// Closes the briefing and starts Earth's takeoff after the player accepts the mission.
+    /// </summary>
     void AcceptMission()
     {
         if (_flightSequence != FlightSequence.MissionBriefing) return;
@@ -915,18 +1248,28 @@ public class SolarSystemManager : MonoBehaviour
         BeginTakeoff(_byId["Earth"]);
     }
 
+    /// <summary>
+    /// Queues a fresh mission for the next update.
+    /// </summary>
     void StartAnotherMission()
     {
         _restartMissionRequested = true;
     }
 
+    /// <summary>
+    /// Restores the ship and camera after the previous mission, returns to Earth and reopens the briefing.
+    /// </summary>
     void RestartMissionNow()
     {
+        _asteroidResultAt = 0.0;
         _cameraManager?.EndFixedExternalShot();
         _cameraManager?.SetUserCameraSwitchingEnabled(false);
-        if (_shipRenderers != null)
-            foreach (Renderer shipRenderer in _shipRenderers)
-                if (shipRenderer != null) shipRenderer.enabled = true;
+        if (_shipDestroyed && _shipRenderers != null)
+        {
+            for (int i = 0; i < _shipRenderers.Length; i++)
+                if (_shipRenderers[i] != null) _shipRenderers[i].enabled = _shipRendererStates[i];
+        }
+        _shipDestroyed = false;
         if (_shipBody != null)
         {
             _shipBody.isKinematic = true;   // la nave se mueve con el Transform, no con la física
@@ -939,7 +1282,10 @@ public class SolarSystemManager : MonoBehaviour
         BeginMissionBriefing();
     }
 
-    static void ExitGame()
+    /// <summary>
+    /// Stops Play Mode in the Unity Editor or quits the built application.
+    /// </summary>
+    public static void ExitGame()
     {
 #if UNITY_EDITOR
         UnityEditor.EditorApplication.isPlaying = false;
@@ -948,6 +1294,9 @@ public class SolarSystemManager : MonoBehaviour
 #endif
     }
 
+    /// <summary>
+    /// Compares the landing destination to the mission target and displays the outcome and a fact.
+    /// </summary>
     void ShowMissionResult(Body arrivedBody)
     {
         if (arrivedBody == null) return;
@@ -967,6 +1316,9 @@ public class SolarSystemManager : MonoBehaviour
             "DATO CURIOSO · " + arrivedName.ToUpperInvariant(), fact, StartAnotherMission, ExitGame);
     }
 
+    /// <summary>
+    /// Updates cinematic flight, positions visible celestial bodies and asteroid fields, and synchronizes any origin shift.
+    /// </summary>
     void LateUpdate()
     {
         SanitizeShipTransform();
@@ -1003,6 +1355,20 @@ public class SolarSystemManager : MonoBehaviour
         double sx = _ox + _ship.position.x;
         double sy = _oy + _ship.position.y;
         double sz = _oz + _ship.position.z;
+
+        foreach (AsteroidZone zone in _asteroidZones)
+        {
+            Vector3 center = BodyScenePosition(zone.center);
+            Vector3 shipRelative = _ship.position - center;
+            bool visible = zone.isBelt ? DistanceFromAsteroids(zone, _ship.position) < BeltVisibleDistance :
+                shipRelative.sqrMagnitude < SaturnRingVisibleDistance * SaturnRingVisibleDistance;
+            zone.field.gameObject.SetActive(visible);
+            if (visible)
+            {
+                zone.field.transform.position = center;
+                zone.field.UpdateVisibleRocks(shipRelative);
+            }
+        }
 
         foreach (Body b in _bodies)
         {
@@ -1046,6 +1412,9 @@ public class SolarSystemManager : MonoBehaviour
         if (shiftedOrigin) Physics.SyncTransforms();
     }
 
+    /// <summary>
+    /// Instantiates a celestial body's display prefab on first use, configures its scale and trigger colliders, and activates it.
+    /// </summary>
     void Show(Body b)
     {
         if (b.instance == null)
@@ -1066,6 +1435,9 @@ public class SolarSystemManager : MonoBehaviour
         b.instance.SetActive(true);
     }
 
+    /// <summary>
+    /// Repositions the ship and camera setup near the scene origin when the ship exceeds the recentering threshold.
+    /// </summary>
     bool ShiftOriginIfNeeded()
     {
         if (_ship == null) return false;
@@ -1088,6 +1460,9 @@ public class SolarSystemManager : MonoBehaviour
         return true;
     }
 
+    /// <summary>
+    /// Repairs invalid ship positions or rotations before propagating them to the simulation and cameras.
+    /// </summary>
     void SanitizeShipTransform()
     {
         if (_ship == null) return;
@@ -1117,11 +1492,17 @@ public class SolarSystemManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Checks whether a double-precision value is neither NaN nor infinite.
+    /// </summary>
     static bool IsFinite(double value)
     {
         return !double.IsNaN(value) && !double.IsInfinity(value);
     }
 
+    /// <summary>
+    /// Checks whether a single-precision value is neither NaN nor infinite.
+    /// </summary>
     static bool IsFinite(float value)
     {
         return !float.IsNaN(value) && !float.IsInfinity(value);
@@ -1140,7 +1521,11 @@ public class SolarSystemManager : MonoBehaviour
 
     public float RadarRangeAu => _radarRangeAu;
 
-    /// <summary>Distancia (UA) que representa un anillo del radar situado a 'fraction' del radio (0..1).</summary>
+    /// <summary>
+    /// Converts a normalized radar ring radius to the corresponding distance in astronomical units.
+    /// </summary>
+    /// <param name="fraction">The normalized position of the ring, measured from the center of the radar.</param>
+    /// <returns>The represented distance in astronomical units.</returns>
     public float GetRadarRingAu(float fraction)
     {
         double near = Math.Max(0.001, _radarNearAu);
@@ -1149,10 +1534,9 @@ public class SolarSystemManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Rellena los contactos del radar (lo dibuja CockpitHud). La proa apunta hacia arriba y la nave está
-    /// en el centro; la dirección es la real en 3D y la distancia se comprime de forma continua
-    /// (casi lineal cerca, logarítmica lejos); lo que queda fuera de alcance se pega al borde.
+    /// Replaces the supplied list with radar contacts positioned relative to the ship and scaled to the radar range.
     /// </summary>
+    /// <param name="contacts">The reusable list to clear and populate.</param>
     public void FillRadarContacts(List<RadarContact> contacts)
     {
         contacts.Clear();
@@ -1193,6 +1577,9 @@ public class SolarSystemManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Lazily creates reusable textures and styles for the radar and map display.
+    /// </summary>
     void EnsureMapGuiResources()
     {
         if (_mapDotTexture == null)
@@ -1273,12 +1660,18 @@ public class SolarSystemManager : MonoBehaviour
             };
     }
 
+    /// <summary>
+    /// Draws a tinted map marker centered at the specified point.
+    /// </summary>
     void DrawMapDot(Vector2 point, float size, Color color)
     {
         GUI.color = color;
         GUI.DrawTexture(new Rect(point.x - size * 0.5f, point.y - size * 0.5f, size, size), _mapDotTexture);
     }
 
+    /// <summary>
+    /// Chooses the radar marker size for the specified celestial body.
+    /// </summary>
     static float GetRadarDotSize(Body body)
     {
         if (body.id == "Sun") return 24f;
@@ -1287,6 +1680,9 @@ public class SolarSystemManager : MonoBehaviour
         return Mathf.Clamp(6f * Mathf.Sqrt((float)(body.diameterUnits / earthDiameterUnits)), 3f, 14f);
     }
 
+    /// <summary>
+    /// Chooses the radar marker color for the specified celestial body.
+    /// </summary>
     static Color GetRadarBodyColor(Body body)
     {
         if (body.id == "Sun") return new Color(1f, 0.72f, 0.12f, 1f);
@@ -1294,6 +1690,9 @@ public class SolarSystemManager : MonoBehaviour
         return GetMapPlanetColor(body.id);
     }
 
+    /// <summary>
+    /// Returns a deterministic unit direction for placing an overlapping contact on the radar.
+    /// </summary>
     static Vector2 GetStableRadarDirection(string bodyId)
     {
         int angleIndex = 17;
@@ -1306,6 +1705,9 @@ public class SolarSystemManager : MonoBehaviour
     // Escala continua y creciente: r = R * ln(1 + d/d0) / ln(1 + Dmax/d0).
     // Para d << d0 es prácticamente lineal (proporción real cerca de la nave); para d >> d0
     // crece de forma logarítmica, así que lo lejano se "encoge" sin salirse del radar.
+    /// <summary>
+    /// Maps distance to a radar radius using a linear near range and logarithmic compression farther away.
+    /// </summary>
     float GetRadarMapDistance(double distance, double radarRange, float mapRadius)
     {
         double near = Math.Max(0.001, _radarNearAu) * SolarSystemData.AuToUnits;
@@ -1314,6 +1716,9 @@ public class SolarSystemManager : MonoBehaviour
         return (float)(fraction * mapRadius);
     }
 
+    /// <summary>
+    /// Returns the display color associated with a celestial body identifier.
+    /// </summary>
     static Color GetMapPlanetColor(string id)
     {
         switch (id)
@@ -1334,6 +1739,9 @@ public class SolarSystemManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Releases generated radar and map textures using the appropriate Unity destruction method.
+    /// </summary>
     void OnDestroy()
     {
         if (Application.isPlaying)
@@ -1348,6 +1756,9 @@ public class SolarSystemManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Logs the absolute coordinates of all registered celestial bodies from the editor context menu.
+    /// </summary>
     [ContextMenu("Escribir posiciones en la consola")]
     void LogPositions()
     {

@@ -2,9 +2,9 @@ using UnityEngine;
 using System.Collections.Generic;
 using UnityEngine.InputSystem;
 using Unity.Cinemachine;
-using UnityEngine.Rendering;
 using Unity.Cinemachine.TargetTracking;
 
+[DefaultExecutionOrder(100)]
 public class CameraManager : MonoBehaviour
 {
     enum VirtualCameras
@@ -24,11 +24,16 @@ public class CameraManager : MonoBehaviour
     Vector3 _savedFollowOffset;
     TrackerSettings _savedTrackerSettings;
     Quaternion _savedFollowRotation;
+    LensSettings _savedFollowLens;
     bool _savedComposerEnabled;
     Transform _takeoffCameraAnchor;
     bool _takeoffShotActive;
     Vector3 _takeoffShotStartPosition;
     Quaternion _takeoffShotStartRotation;
+    Vector3 _takeoffFlybyOffset;
+    bool _cutOnNextUpdate;
+    CinemachineCamera _cockpitVcam;
+    CinemachineBrain _brain;
     public bool HasConfiguredCameras => _virtualCameras != null && _virtualCameras.Count >= 2;
     public bool IsFollowCameraActive => _activeCameraIndex == (int)VirtualCameras.FollowCamera;
     // Start is called once before the first execution of Update after the MonoBehaviour is created
@@ -51,113 +56,149 @@ public class CameraManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Configures Cinemachine and selects the cockpit as the initial view.
+    /// </summary>
     void Start()
     {
         ConfigureBrain();
         SetActiveCamera(VirtualCameras.CockpitCamera);
     }
 
-    // La nave se mueve en Update; el Brain debe actualizar la cámara en LateUpdate (no en FixedUpdate
-    // ni en "Smart Update"), o la cámara queda desfasada respecto a la nave y la cabina vibra.
-    // Se asigna por reflexión (1 = LateUpdate en ambos enums) para no depender del nombre exacto de los tipos.
-    CinemachineCamera _cockpitVcam;
-    Camera _brainCamera;
-
-    void OnEnable() { RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering; }
-
-    // Justo antes de dibujar, la cámara principal se iguala EXACTAMENTE a la cámara virtual de la cabina
-    // (que va pegada a la nave). Así, pase lo que pase con el orden de ejecución del Brain, la cabina
-    // no puede moverse respecto a la cámara dentro de un mismo frame.
-    void OnBeginCameraRendering(ScriptableRenderContext context, Camera cam)
-    {
-        if (_cockpitVcam == null || _brainCamera == null || cam != _brainCamera) return;
-        if (!_cockpitVcam.gameObject.activeInHierarchy) return;
-        Transform t = _cockpitVcam.transform;
-        cam.transform.SetPositionAndRotation(t.position, t.rotation);
-    }
-
+    /// <summary>
+    /// Finds the Cinemachine brain and cockpit camera, then enables manual camera updates.
+    /// </summary>
     void ConfigureBrain()
     {
-        CinemachineBrain brain = FindAnyObjectByType<CinemachineBrain>();
-        if (brain == null) return;
-        _brainCamera = brain.GetComponent<Camera>();
+        _brain = FindAnyObjectByType<CinemachineBrain>();
+        if (_brain == null) return;
         if (_virtualCameras != null && _virtualCameras.Count > 0 && _virtualCameras[0] != null)
             _cockpitVcam = _virtualCameras[0].GetComponentInChildren<CinemachineCamera>(true);
-        SetEnumMember(brain, "UpdateMethod", 1);
-        SetEnumMember(brain, "BlendUpdateMethod", 1);
+        _brain.UpdateMethod = CinemachineBrain.UpdateMethods.ManualUpdate;
+        _brain.BlendUpdateMethod = CinemachineBrain.BrainUpdateMethods.LateUpdate;
     }
 
-    static void SetEnumMember(object target, string name, int value)
+    /// <summary>
+    /// Updates Cinemachine after the solar-system simulation and applies any one-frame cut.
+    /// </summary>
+    void LateUpdate()
     {
-        System.Type type = target.GetType();
-        System.Reflection.FieldInfo field = type.GetField(name);
-        if (field != null && field.FieldType.IsEnum)
-        {
-            field.SetValue(target, System.Enum.ToObject(field.FieldType, value));
-            return;
-        }
-        System.Reflection.PropertyInfo prop = type.GetProperty(name);
-        if (prop != null && prop.CanWrite && prop.PropertyType.IsEnum)
-            prop.SetValue(target, System.Enum.ToObject(prop.PropertyType, value));
+        if (_brain == null || !_brain.isActiveAndEnabled) return;
+
+        // SolarSystemManager has already updated the ship, camera anchor and world origin.
+        CinemachineBlendDefinition blend = _brain.DefaultBlend;
+        if (_cutOnNextUpdate)
+            _brain.DefaultBlend = new CinemachineBlendDefinition(CinemachineBlendDefinition.Styles.Cut, 0f);
+        _brain.ManualUpdate();
+        _brain.DefaultBlend = blend;
+        _cutOnNextUpdate = false;
     }
 
+    /// <summary>
+    /// Reads keyboard camera shortcuts when user switching is enabled.
+    /// </summary>
     void Update()
     {
         if (_userCameraSwitchingEnabled)
             SetActiveCamera(CameraKeyPressed);
     }
 
+    /// <summary>
+    /// Enables or disables user-initiated camera switching.
+    /// </summary>
     public void SetUserCameraSwitchingEnabled(bool enabled)
     {
         _userCameraSwitchingEnabled = enabled;
     }
 
-    public void ShowCockpitCamera()
+    /// <summary>
+    /// Selects the cockpit view and optionally requests an immediate cut.
+    /// </summary>
+    /// <param name="cut">Whether to cut to the cockpit when Cinemachine updates.</param>
+    public void ShowCockpitCamera(bool cut = false)
     {
+        _cutOnNextUpdate = cut;
         SetActiveCamera(VirtualCameras.CockpitCamera);
     }
 
+    /// <summary>
+    /// Selects the external follow camera.
+    /// </summary>
     public void ShowFollowCamera()
     {
         SetActiveCamera(VirtualCameras.FollowCamera);
     }
 
-    public void StartTakeoffCameraShot(Vector3 fixedCameraPosition, Quaternion fixedCameraRotation)
+    /// <summary>
+    /// Sets the fixed takeoff shot and records the offset used when the camera starts tracking the ship.
+    /// </summary>
+    /// <param name="fixedCameraPosition">The initial camera position in scene coordinates.</param>
+    /// <param name="fixedCameraRotation">The initial camera rotation in scene coordinates.</param>
+    /// <param name="flybyOffset">The offset from the ship at the flyby point.</param>
+    public void StartTakeoffCameraShot(Vector3 fixedCameraPosition, Quaternion fixedCameraRotation,
+        Vector3 flybyOffset = default)
     {
         StartFixedExternalShot(fixedCameraPosition, fixedCameraRotation);
         _takeoffShotStartPosition = fixedCameraPosition;
         _takeoffShotStartRotation = fixedCameraRotation;
+        _takeoffFlybyOffset = flybyOffset;
     }
 
-    /// <summary>Tracks the ship, pans toward it, then moves the external camera into the cockpit.</summary>
-    public void UpdateTakeoffCameraShot(Vector3 shipPosition, float progress)
+    /// <summary>
+    /// Turns toward the ship while following its motion, then interpolates the camera pose and lens into the cockpit.
+    /// </summary>
+    /// <param name="shipPosition">The ship position in scene coordinates.</param>
+    /// <param name="turnProgress">The normalized progress of the camera turn.</param>
+    /// <param name="followProgress">The normalized progress of attaching camera movement to the ship.</param>
+    /// <param name="approachProgress">The normalized progress of closing the gap to the cockpit.</param>
+    public void UpdateTakeoffCameraShot(Vector3 shipPosition, float turnProgress, float followProgress,
+        float approachProgress)
     {
         if (!_takeoffShotActive || _takeoffCameraAnchor == null || _cockpitVcam == null) return;
 
-        float pan = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(progress / 0.5f));
-        Vector3 lookDirection = shipPosition - _takeoffShotStartPosition;
+        float pan = Mathf.SmoothStep(0f, 1f, turnProgress);
+        float approach = Mathf.SmoothStep(0f, 1f, approachProgress);
+        Vector3 cockpitPosition = _cockpitVcam.transform.position;
+        Quaternion cockpitRotation = _cockpitVcam.transform.rotation;
+        // Pick up the ship's movement during the turn, then close the remaining gap in its frame.
+        Vector3 trackingPosition = Vector3.Lerp(shipPosition + _takeoffFlybyOffset, cockpitPosition, approach);
+        Vector3 cameraPosition = Vector3.Lerp(_takeoffShotStartPosition, trackingPosition,
+            Mathf.SmoothStep(0f, 1f, followProgress));
+        Vector3 lookDirection = shipPosition - cameraPosition;
         Quaternion panRotation = lookDirection.sqrMagnitude > 0.001f
             ? Quaternion.LookRotation(lookDirection.normalized, Vector3.up)
             : _takeoffShotStartRotation;
         Quaternion rotation = Quaternion.Slerp(_takeoffShotStartRotation, panRotation, pan);
 
-        float approach = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((progress - 0.4f) / 0.6f));
-        Vector3 cockpitPosition = _cockpitVcam.transform.position;
-        Quaternion cockpitRotation = _cockpitVcam.transform.rotation;
-        _takeoffCameraAnchor.position = Vector3.Lerp(_takeoffShotStartPosition, cockpitPosition, approach);
-        _followVirtualCamera.transform.rotation = Quaternion.Slerp(rotation, cockpitRotation, approach);
+        _takeoffCameraAnchor.position = cameraPosition;
+        _followVirtualCamera.transform.rotation = Quaternion.Slerp(rotation, cockpitRotation,
+            Mathf.SmoothStep(0f, 1f, (approach - 0.55f) / 0.45f));
+        _followVirtualCamera.Lens = LensSettings.Lerp(_savedFollowLens, _cockpitVcam.Lens, approach);
     }
 
+    /// <summary>
+    /// Shifts the stored takeoff starting position when the floating origin moves.
+    /// </summary>
     public void ShiftTakeoffCameraOrigin(Vector3 offset)
     {
         if (_takeoffShotActive) _takeoffShotStartPosition += offset;
     }
 
-    public void StartLandingCameraShot(Vector3 fixedCameraPosition, Quaternion fixedCameraRotation)
+    /// <summary>
+    /// Sets the fixed exterior shot used for landing or a crash, with an optional immediate cut.
+    /// </summary>
+    /// <param name="fixedCameraPosition">The fixed camera position in scene coordinates.</param>
+    /// <param name="fixedCameraRotation">The fixed camera rotation in scene coordinates.</param>
+    /// <param name="cut">Whether to cut to the exterior shot when Cinemachine updates.</param>
+    public void StartLandingCameraShot(Vector3 fixedCameraPosition, Quaternion fixedCameraRotation, bool cut = false)
     {
         StartFixedExternalShot(fixedCameraPosition, fixedCameraRotation);
+        _cutOnNextUpdate = cut;
     }
 
+    /// <summary>
+    /// Temporarily replaces the follow camera's target and tracking settings with a fixed shot anchor.
+    /// </summary>
     void StartFixedExternalShot(Vector3 fixedCameraPosition, Quaternion fixedCameraRotation)
     {
         if (!CacheFollowCamera())
@@ -180,6 +221,7 @@ public class CameraManager : MonoBehaviour
             _savedFollowOffset = _followComponent.FollowOffset;
             _savedTrackerSettings = _followComponent.TrackerSettings;
             _savedFollowRotation = _followVirtualCamera.transform.rotation;
+            _savedFollowLens = _followVirtualCamera.Lens;
             _savedComposerEnabled = _rotationComposer != null && _rotationComposer.enabled;
         }
 
@@ -204,6 +246,9 @@ public class CameraManager : MonoBehaviour
         ShowFollowCamera();
     }
 
+    /// <summary>
+    /// Restores the follow camera's target, tracking settings, rotation and lens, then removes the temporary anchor.
+    /// </summary>
     public void EndFixedExternalShot()
     {
         if (!_takeoffShotActive) return;
@@ -214,6 +259,7 @@ public class CameraManager : MonoBehaviour
             _followComponent.FollowOffset = _savedFollowOffset;
             _followComponent.TrackerSettings = _savedTrackerSettings;
             _followVirtualCamera.transform.rotation = _savedFollowRotation;
+            _followVirtualCamera.Lens = _savedFollowLens;
             if (_rotationComposer != null) _rotationComposer.enabled = _savedComposerEnabled;
         }
         if (_takeoffCameraAnchor != null)
@@ -225,6 +271,9 @@ public class CameraManager : MonoBehaviour
         _takeoffShotActive = false;
     }
 
+    /// <summary>
+    /// Finds and caches the exterior virtual camera and its follow and rotation components.
+    /// </summary>
     bool CacheFollowCamera()
     {
         if (_followVirtualCamera != null && _followComponent != null) return true;
@@ -238,13 +287,18 @@ public class CameraManager : MonoBehaviour
         return _followComponent != null;
     }
 
+    /// <summary>
+    /// Restores the normal follow configuration when the camera manager is disabled.
+    /// </summary>
     void OnDisable()
     {
-        RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
         EndFixedExternalShot();
     }
 
     // Update is called once per frame
+    /// <summary>
+    /// Activates the requested virtual camera and deactivates the others.
+    /// </summary>
     void SetActiveCamera(VirtualCameras activeCamera)
     {
         if (activeCamera == VirtualCameras.NoCamera)

@@ -43,6 +43,9 @@ public class IntroSequence : MonoBehaviour
 
     public bool IsPlaying { get { return _playing; } }
 
+    /// <summary>
+    /// Creates a child object and builds its intro canvas.
+    /// </summary>
     public static IntroSequence Create(Transform parent)
     {
         GameObject go = new GameObject("Intro Sequence");
@@ -54,6 +57,9 @@ public class IntroSequence : MonoBehaviour
 
     // ---------------------------------------------------------------- sprites
 
+    /// <summary>
+    /// Creates and caches the horizontal glow sprite used behind the title.
+    /// </summary>
     static Sprite Streak()
     {
         if (_streakSprite != null) return _streakSprite;
@@ -75,6 +81,9 @@ public class IntroSequence : MonoBehaviour
         return _streakSprite;
     }
 
+    /// <summary>
+    /// Creates and caches a radial glow sprite for the title effects.
+    /// </summary>
     static Sprite Glow()
     {
         if (_discSprite != null) return _discSprite;
@@ -98,6 +107,9 @@ public class IntroSequence : MonoBehaviour
 
     // ---------------------------------------------------------------- construcción
 
+    /// <summary>
+    /// Builds the intro canvas, stars, title letters and decorative effects.
+    /// </summary>
     void Build()
     {
         _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -182,6 +194,9 @@ public class IntroSequence : MonoBehaviour
         canvasObject.SetActive(false);
     }
 
+    /// <summary>
+    /// Adds and positions an image with an optional sprite on the intro canvas.
+    /// </summary>
     Image NewImage(Transform parent, string name, Vector2 size, Vector2 pos, Color color, Sprite sprite)
     {
         GameObject go = new GameObject(name, typeof(RectTransform), typeof(Image));
@@ -197,6 +212,9 @@ public class IntroSequence : MonoBehaviour
         return img;
     }
 
+    /// <summary>
+    /// Adds and positions a text label with the requested font style and color.
+    /// </summary>
     Text NewText(Transform parent, string name, int size, FontStyle style, Color color, Vector2 box, Vector2 pos)
     {
         GameObject go = new GameObject(name, typeof(RectTransform), typeof(Text));
@@ -219,6 +237,9 @@ public class IntroSequence : MonoBehaviour
 
     // ---------------------------------------------------------------- reproducción
 
+    /// <summary>
+    /// Shows the intro from the beginning and stores the callback to invoke when it ends.
+    /// </summary>
     public void Play(Action onFinished)
     {
         _onFinished = onFinished;
@@ -228,6 +249,9 @@ public class IntroSequence : MonoBehaviour
         _canvas.gameObject.SetActive(true);
     }
 
+    /// <summary>
+    /// Hides the intro and invokes the completion callback once.
+    /// </summary>
     void Finish()
     {
         if (!_playing) return;
@@ -238,21 +262,36 @@ public class IntroSequence : MonoBehaviour
         if (callback != null) callback();
     }
 
+    /// <summary>
+    /// Maps elapsed time to a clamped zero-to-one value over the given interval.
+    /// </summary>
     static float Ramp(float t, float start, float duration)
     {
         return Mathf.Clamp01((t - start) / duration);
     }
 
+    /// <summary>
+    /// Copies a color with its alpha channel replaced.
+    /// </summary>
     static Color WithAlpha(Color c, float a) { return new Color(c.r, c.g, c.b, a); }
 
+    /// <summary>
+    /// Advances the intro animation and handles skip input while respecting the mobile pause menu.
+    /// </summary>
     void Update()
     {
         if (!_playing) return;
+        if (MobileExitMenu.BlocksInput)
+        {
+            _startTime += Time.unscaledDeltaTime;
+            return;
+        }
 
         Keyboard kb = Keyboard.current;
         Mouse mouse = Mouse.current;
         if ((kb != null && (kb.enterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)) ||
-            (mouse != null && mouse.leftButton.wasPressedThisFrame))
+            (mouse != null && mouse.leftButton.wasPressedThisFrame) ||
+            (Touchscreen.current?.primaryTouch.press.wasPressedThisFrame ?? false))
         {
             Finish();
             return;

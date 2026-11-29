@@ -70,12 +70,18 @@ public class CockpitHud : MonoBehaviour
 
     // ---------------------------------------------------------------- sprites procedurales
 
+    /// <summary>
+    /// Returns the cached filled-disc sprite used for radar markers.
+    /// </summary>
     static Sprite Disc()
     {
         return RingSprite("disc", 0f);
     }
 
     // Anillo de radio exterior 1 e interior 'inner' (0 = disco lleno). Textura sin borde, para Image Simple/Filled.
+    /// <summary>
+    /// Creates and caches a circular sprite with a configurable inner radius.
+    /// </summary>
     static Sprite RingSprite(string key, float inner)
     {
         string k = key + inner;
@@ -104,6 +110,9 @@ public class CockpitHud : MonoBehaviour
         return sp;
     }
 
+    /// <summary>
+    /// Returns a ring sprite with thickness proportional to the specified radius.
+    /// </summary>
     static Sprite Ring(float radiusPx, float thicknessPx)
     {
         return RingSprite("ring", Mathf.Clamp(1f - thicknessPx / radiusPx, 0f, 0.99f));
@@ -111,6 +120,9 @@ public class CockpitHud : MonoBehaviour
 
     // ---------------------------------------------------------------- construcción
 
+    /// <summary>
+    /// Builds the speedometer and radar, using cockpit mounts or screen overlays as configured.
+    /// </summary>
     void Awake()
     {
         _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -138,6 +150,9 @@ public class CockpitHud : MonoBehaviour
 
     // Objeto vacío fijo respecto a la cámara de cabina, en la dirección 'aim', mirando hacia fuera de la cámara
     // (la cara visible de un Canvas en espacio de mundo es la que mira a -Z).
+    /// <summary>
+    /// Creates a camera-relative mount for a cockpit instrument at the specified viewing angle.
+    /// </summary>
     Transform MakeMount(Transform cam, string name, Vector2 aim)
     {
         GameObject go = new GameObject(name);
@@ -149,6 +164,9 @@ public class CockpitHud : MonoBehaviour
     }
 
     // Crea el Canvas (pantalla o espacio de mundo) y devuelve el Canvas con un hijo "Root" donde se dibuja.
+    /// <summary>
+    /// Creates a world-space instrument canvas or a screen-space overlay if no mount is assigned.
+    /// </summary>
     Canvas MakeCanvas(string name, Transform mount, Vector2 size, float worldWidth, Vector2 corner, int order, float extraScale = 1f)
     {
         GameObject go = new GameObject(name, typeof(RectTransform), typeof(Canvas));
@@ -191,12 +209,18 @@ public class CockpitHud : MonoBehaviour
         return canvas;
     }
 
+    /// <summary>
+    /// Applies a Unity layer to a transform and all its descendants.
+    /// </summary>
     static void SetLayerRecursive(Transform t, int layer)
     {
         t.gameObject.layer = layer;
         for (int i = 0; i < t.childCount; i++) SetLayerRecursive(t.GetChild(i), layer);
     }
 
+    /// <summary>
+    /// Adds a colored image with optional sprite and nine-slice rendering to an instrument.
+    /// </summary>
     Image Img(Transform parent, string name, Vector2 size, Vector2 pos, Color color, Sprite sprite = null, bool sliced = false)
     {
         GameObject go = new GameObject(name, typeof(RectTransform), typeof(Image));
@@ -214,6 +238,9 @@ public class CockpitHud : MonoBehaviour
         return img;
     }
 
+    /// <summary>
+    /// Adds a styled text label to an instrument.
+    /// </summary>
     Text Label(Transform parent, string name, string text, int size, FontStyle style, Color color,
                Vector2 box, Vector2 pos, TextAnchor anchor = TextAnchor.MiddleCenter)
     {
@@ -238,6 +265,9 @@ public class CockpitHud : MonoBehaviour
     }
 
     // Marco metálico con tornillos y cristal oscuro.
+    /// <summary>
+    /// Builds the layered frame and trim around an instrument display.
+    /// </summary>
     void BuildBezel(RectTransform root, Vector2 size)
     {
         Img(root, "Shadow", size + new Vector2(14f, 14f), new Vector2(0f, -4f), new Color(0f, 0f, 0f, 0.35f),
@@ -259,6 +289,9 @@ public class CockpitHud : MonoBehaviour
             }
     }
 
+    /// <summary>
+    /// Builds the speed bar, markings and readouts.
+    /// </summary>
     void BuildSpeedometer(RectTransform root)
     {
         BuildBezel(root, new Vector2(SpeedW, SpeedH));
@@ -314,6 +347,9 @@ public class CockpitHud : MonoBehaviour
             MissionPanel.Rounded(18, new Color(1f, 1f, 1f, 0.07f), new Color(1f, 1f, 1f, 0f)), true);
     }
 
+    /// <summary>
+    /// Builds the radar display and its scale labels.
+    /// </summary>
     void BuildRadar(RectTransform root)
     {
         BuildBezel(root, new Vector2(RadarW, RadarH));
@@ -373,7 +409,10 @@ public class CockpitHud : MonoBehaviour
 
     // ---------------------------------------------------------------- actualización
 
-    void Update()
+    /// <summary>
+    /// Shows and refreshes the instruments only during cockpit free flight.
+    /// </summary>
+    void LateUpdate()
     {
         SolarSystemManager manager = SolarSystemManager.Instance;
         bool show = manager != null && manager.ShowFlightHud;
@@ -386,6 +425,9 @@ public class CockpitHud : MonoBehaviour
         UpdateRadar(manager);
     }
 
+    /// <summary>
+    /// Updates speed, direction and bar appearance from the ship controller.
+    /// </summary>
     void UpdateSpeedometer()
     {
         if (_ship == null) return;
@@ -406,6 +448,9 @@ public class CockpitHud : MonoBehaviour
         _speedMode.text = reverse ? "MARCHA ATRÁS" : (mag > 0.995f ? "VELOCIDAD MÁXIMA" : "");
     }
 
+    /// <summary>
+    /// Updates radar contacts, labels and elevation marks from the solar-system manager.
+    /// </summary>
     void UpdateRadar(SolarSystemManager manager)
     {
         _sweep.localRotation = Quaternion.Euler(0f, 0f, -Time.unscaledTime * 110f % 360f);
@@ -463,6 +508,9 @@ public class CockpitHud : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Expands the pool of radar marker objects to fit the current contact count.
+    /// </summary>
     void EnsurePool(int count)
     {
         while (_dots.Count < count)

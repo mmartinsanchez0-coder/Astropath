@@ -1,7 +1,7 @@
 using UnityEngine;
 using UnityEngine.Rendering;
 
-/// <summary>Engine glow, SRP lens flare and exhaust plume driven by ship throttle.</summary>
+/// <summary>Throttle-driven exhaust and speed-driven particles around the ship.</summary>
 public sealed class EngineAccelerationVfx : MonoBehaviour
 {
     [SerializeField] LensFlareDataSRP _engineHalo;
@@ -12,6 +12,8 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
     Light[] _lights;
     LensFlareComponentSRP[] _flares;
     ParticleSystem[] _plumes;
+    ParticleSystem _flightParticles;
+    float _wakeFade;
     Transform[] _outerFlames;
     Transform[] _innerFlames;
     LensFlareDataSRP _runtimeFlare;
@@ -20,6 +22,9 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
     Material _innerFlameMaterial;
     Texture2D _particleTexture;
 
+    /// <summary>
+    /// Finds the engine nozzles and creates their runtime glow, flare, flame meshes and exhaust particles.
+    /// </summary>
     void Awake()
     {
         Transform[] engines = GetComponentsInChildren<Transform>(true);
@@ -37,6 +42,7 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
         _runtimeFlare = CreateRuntimeFlare();
         _particleTexture = CreateSoftGlowTexture();
         _particleMaterial = CreateParticleMaterial(_particleTexture);
+        if (_particleMaterial != null) _flightParticles = CreateFlightParticles();
         _outerFlameMaterial = CreateFlameMaterial(new Color(1f, 0.42f, 0.12f, 0.38f));
         _innerFlameMaterial = CreateFlameMaterial(new Color(1f, 0.82f, 0.5f, 0.52f));
 
@@ -93,6 +99,9 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Updates engine lights, lens flares, flame size and particle emission from the current forward thrust.
+    /// </summary>
     public void SetThrottle(float throttle)
     {
         float amount = Mathf.Clamp01(throttle);
@@ -116,6 +125,85 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Fades in the wake when flight begins and adjusts the speed of every visible particle.
+    /// </summary>
+    /// <param name="speedFraction">The signed speed as a fraction of the ship's speed limit.</param>
+    public void SetFlightSpeed(float speedFraction)
+    {
+        if (_flightParticles == null) return;
+
+        float speed = Mathf.Clamp01(Mathf.Abs(speedFraction));
+        if (speed <= 0.00001f)
+        {
+            _wakeFade = 0f;
+            if (_flightParticles.isPlaying)
+                _flightParticles.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+            return;
+        }
+
+        // A square-root response keeps the flow readable at asteroid-zone speeds.
+        var main = _flightParticles.main;
+        main.simulationSpeed = Mathf.Sqrt(speed);
+        float sign = Mathf.Sign(speedFraction);
+        _flightParticles.transform.localPosition = Vector3.forward * (52f * sign);
+        var velocity = _flightParticles.velocityOverLifetime;
+        velocity.z = -105f * sign;
+        _wakeFade = Mathf.MoveTowards(_wakeFade, 1f, Time.deltaTime / 0.7f);
+        var emission = _flightParticles.emission;
+        emission.rateOverTime = 112f * _wakeFade;
+        if (!_flightParticles.isPlaying) _flightParticles.Play(false);
+    }
+
+    /// <summary>
+    /// Creates a local particle field that streams past the cockpit and along the hull.
+    /// </summary>
+    ParticleSystem CreateFlightParticles()
+    {
+        var wakeObject = new GameObject("Flight Wake") { layer = gameObject.layer };
+        wakeObject.transform.SetParent(transform, false);
+        ParticleSystem wake = wakeObject.AddComponent<ParticleSystem>();
+        wake.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+        var main = wake.main;
+        main.playOnAwake = false;
+        main.loop = true;
+        main.simulationSpace = ParticleSystemSimulationSpace.Local;
+        main.startLifetime = 1.15f;
+        main.startSpeed = 0f;
+        main.startSize = new ParticleSystem.MinMaxCurve(0.09f, 0.22f);
+        main.startColor = new Color(0.75f, 0.89f, 1f, 0.55f);
+        main.maxParticles = 150;
+
+        var emission = wake.emission;
+        emission.rateOverTime = 0f;
+        var shape = wake.shape;
+        shape.shapeType = ParticleSystemShapeType.Circle;
+        shape.radius = 23f;
+        shape.radiusThickness = 0.72f;
+
+        var velocity = wake.velocityOverLifetime;
+        velocity.enabled = true;
+        velocity.space = ParticleSystemSimulationSpace.Local;
+        velocity.z = -105f;
+
+        var color = wake.colorOverLifetime;
+        color.enabled = true;
+        var fade = new Gradient();
+        fade.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+            new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.15f),
+                new GradientAlphaKey(1f, 0.75f), new GradientAlphaKey(0f, 1f) });
+        color.color = fade;
+
+        ParticleSystemRenderer renderer = wake.GetComponent<ParticleSystemRenderer>();
+        renderer.renderMode = ParticleSystemRenderMode.Billboard;
+        renderer.sharedMaterial = _particleMaterial;
+        return wake;
+    }
+
+    /// <summary>
+    /// Creates the runtime lens flare asset and assigns its glow elements.
+    /// </summary>
     LensFlareDataSRP CreateRuntimeFlare()
     {
         LensFlareDataSRP data = _engineHalo != null
@@ -134,6 +222,9 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
         return data;
     }
 
+    /// <summary>
+    /// Builds one additive lens flare element with the specified size, intensity and color.
+    /// </summary>
     static LensFlareDataElementSRP CreateFlareElement(float size, float alpha)
     {
         var element = new LensFlareDataElementSRP
@@ -150,6 +241,9 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
         return element;
     }
 
+    /// <summary>
+    /// Configures a local-space exhaust particle system and assigns its material.
+    /// </summary>
     void ConfigurePlume(ParticleSystem plume)
     {
         plume.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -202,6 +296,9 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
         renderer.material = _particleMaterial;
     }
 
+    /// <summary>
+    /// Creates a flame object under an engine and assigns a generated mesh and material.
+    /// </summary>
     static Transform CreateFlameMesh(Transform engine, string objectName, float radius,
         Color rootColor, Color tipColor, Material material)
     {
@@ -216,6 +313,9 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
         return flameObject.transform;
     }
 
+    /// <summary>
+    /// Builds the tapered flame mesh and its vertex colors.
+    /// </summary>
     static Mesh BuildFlameMesh(float radius, Color rootColor, Color tipColor)
     {
         const int sides = 12;
@@ -266,6 +366,9 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
         return mesh;
     }
 
+    /// <summary>
+    /// Creates a transparent material for the engine flame mesh.
+    /// </summary>
     static Material CreateFlameMaterial(Color tint)
     {
         Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
@@ -278,6 +381,9 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
         return material;
     }
 
+    /// <summary>
+    /// Creates a transparent particle material using the supplied glow texture.
+    /// </summary>
     static Material CreateParticleMaterial(Texture2D softGlowTexture)
     {
         Shader shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
@@ -290,6 +396,9 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
         return material;
     }
 
+    /// <summary>
+    /// Configures alpha blending and transparent rendering on an engine effect material.
+    /// </summary>
     static void ConfigureAlphaBlending(Material material)
     {
         if (material.HasProperty("_Surface")) material.SetFloat("_Surface", 1f);
@@ -306,6 +415,9 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
         material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
     }
 
+    /// <summary>
+    /// Generates a radial glow texture for exhaust particles.
+    /// </summary>
     static Texture2D CreateSoftGlowTexture()
     {
         const int size = 64;
@@ -332,6 +444,9 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
         return texture;
     }
 
+    /// <summary>
+    /// Releases the flare, materials, texture and generated flame meshes owned by this component.
+    /// </summary>
     void OnDestroy()
     {
         if (_runtimeFlare != null) Destroy(_runtimeFlare);

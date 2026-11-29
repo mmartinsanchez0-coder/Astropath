@@ -11,6 +11,9 @@ public class ShipMovementInput: MonoBehaviour
 
     public IMovementControls MovementControls { get; private set; }
 
+    /// <summary>
+    /// Enables the configured thrust input action.
+    /// </summary>
     void OnEnable()
     {
         if (thrustAction != null && thrustAction.action != null)
@@ -19,6 +22,9 @@ public class ShipMovementInput: MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Disables the configured thrust input action.
+    /// </summary>
     void OnDisable()
     {
         if (thrustAction != null && thrustAction.action != null)
@@ -26,9 +32,15 @@ public class ShipMovementInput: MonoBehaviour
             thrustAction.action.Disable();
         }
     }
+    /// <summary>
+    /// Selects the platform's movement controls and binds the thrust action for desktop input.
+    /// </summary>
     void Start()
     {
-        MovementControls = ShipInputManager.GetInputControls(_inputType);
+        ShipInputManager.InputType inputType = _inputType;
+        if (Application.platform == RuntimePlatform.Android && inputType == ShipInputManager.InputType.HumanDesktop)
+            inputType = ShipInputManager.InputType.HumanMobile;
+        MovementControls = ShipInputManager.GetInputControls(inputType, gameObject);
 
         if (MovementControls is DesktopMovementControls desktop)
         {
@@ -36,6 +48,9 @@ public class ShipMovementInput: MonoBehaviour
         }
     }   
 
+    /// <summary>
+    /// Clears the movement control reference when this component is destroyed.
+    /// </summary>
     void OnDestroy()
     {
         MovementControls = null;

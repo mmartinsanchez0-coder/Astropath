@@ -5,6 +5,9 @@ public class SunLight : MonoBehaviour
 {
     [SerializeField] Transform _ship;
 
+    /// <summary>
+    /// Resolves the ship transform if no reference was assigned.
+    /// </summary>
     void Awake()
     {
         if (_ship == null)
@@ -14,6 +17,9 @@ public class SunLight : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Aims the directional light from the Sun toward the ship when their separation gives a valid direction.
+    /// </summary>
     void LateUpdate()
     {
         SolarSystemManager m = SolarSystemManager.Instance;

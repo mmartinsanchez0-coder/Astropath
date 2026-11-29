@@ -1,0 +1,424 @@
+diff --git a/Assets/Detonator Explosion Framework/System/Detonator.asmdef b/Assets/Detonator Explosion Framework/System/Detonator.asmdef
+new file mode 100644
+index 0000000..d7e6baf
+--- /dev/null
++++ b/Assets/Detonator Explosion Framework/System/Detonator.asmdef	
+@@ -0,0 +1,3 @@
++{
++	"name": "Detonator"
++}
+diff --git a/Assets/Detonator Explosion Framework/System/Detonator.asmdef.meta b/Assets/Detonator Explosion Framework/System/Detonator.asmdef.meta
+new file mode 100644
+index 0000000..69f196a
+--- /dev/null
++++ b/Assets/Detonator Explosion Framework/System/Detonator.asmdef.meta	
+@@ -0,0 +1,7 @@
++fileFormatVersion: 2
++guid: 1e9e6a6080d3e3441a254c341ee2d1a0
++AssemblyDefinitionImporter:
++  externalObjects: {}
++  userData: 
++  assetBundleName: 
++  assetBundleVariant: 
+diff --git a/Assets/Detonator Explosion Framework/System/Detonator.cs b/Assets/Detonator Explosion Framework/System/Detonator.cs
+index 77812d0..4439811 100644
+--- a/Assets/Detonator Explosion Framework/System/Detonator.cs	
++++ b/Assets/Detonator Explosion Framework/System/Detonator.cs	
+@@ -172,7 +172,7 @@ public class Detonator : MonoBehaviour {
+ 			_force.Reset();
+ 		}
+ 
+-        if (!_heatwave && autoCreateHeatwave && SystemInfo.supportsImageEffects)
++        if (!_heatwave && autoCreateHeatwave)
+ 		{
+ 			_heatwave = gameObject.AddComponent<DetonatorHeatwave>() as DetonatorHeatwave;
+ 			_heatwave.Reset();
+@@ -290,152 +290,88 @@ public class Detonator : MonoBehaviour {
+ 	
+ 	public static Material DefaultFireballAMaterial()
+ 	{
+-		if (defaultFireballAMaterial != null) return defaultFireballAMaterial;
+-
+-        //2019+ counts Additive particles as legacy, this conditional makes sure it 
+-		//doesn't break the game when run on either version
+-		if (Shader.Find("Particles/Additive"))
+-			defaultFireballAMaterial = new Material(Shader.Find("Particles/Additive"));
+-		else if (Shader.Find("Legacy Shaders/Particles/Additive"))
+-			defaultFireballAMaterial = new Material(Shader.Find("Legacy Shaders/Particles/Additive"));
+-
+-
+-		defaultFireballAMaterial.name = "FireballA-Default";
+-        Texture2D tex = Resources.Load("Detonator/Textures/Fireball") as Texture2D;
+-		defaultFireballAMaterial.SetColor("_TintColor", Color.white);
+-		defaultFireballAMaterial.mainTexture = tex;
+-		defaultFireballAMaterial.mainTextureScale = new Vector2(0.5f, 1f);
+-		return defaultFireballAMaterial;
++		return defaultFireballAMaterial ??= CreateParticleMaterial("FireballA", "Fireball", true, Color.white, 0);
+ 	}
+ 
+ 	public static Material DefaultFireballBMaterial()
+ 	{
+-		if (defaultFireballBMaterial != null) return defaultFireballBMaterial;
+-        
+-		//2019+ counts Additive particles as legacy, this conditional makes sure it 
+-		//doesn't break the game when run on either version
+-		if (Shader.Find("Particles/Additive"))
+-			defaultFireballBMaterial = new Material(Shader.Find("Particles/Additive"));
+-		else if (Shader.Find("Legacy Shaders/Particles/Additive"))
+-			defaultFireballBMaterial = new Material(Shader.Find("Legacy Shaders/Particles/Additive"));
+-
+-		defaultFireballBMaterial.name = "FireballB-Default";
+-        Texture2D tex = Resources.Load("Detonator/Textures/Fireball") as Texture2D;
+-		defaultFireballBMaterial.SetColor("_TintColor", Color.white);
+-		defaultFireballBMaterial.mainTexture = tex;
+-		defaultFireballBMaterial.mainTextureScale = new Vector2(0.5f, 1f);
+-		defaultFireballBMaterial.mainTextureOffset = new Vector2(0.5f, 0f);
+-		return defaultFireballBMaterial;
++		return defaultFireballBMaterial ??= CreateParticleMaterial("FireballB", "Fireball", true, Color.white, 1);
+ 	}
+-	
++
+ 	public static Material DefaultSmokeAMaterial()
+ 	{
+-		if (defaultSmokeAMaterial != null) return defaultSmokeAMaterial;
+-        
+-		//2019+ counts Alpha Blended particles as legacy, this conditional makes sure it 
+-		//doesn't break the game when run on either version
+-		if (Shader.Find("Particles/Alpha Blended"))
+-			defaultSmokeAMaterial = new Material(Shader.Find("Particles/Alpha Blended"));
+-		else if (Shader.Find("Legacy Shaders/Particles/Alpha Blended"))
+-			defaultSmokeAMaterial = new Material(Shader.Find("Legacy Shaders/Particles/Alpha Blended"));
+-
+-		defaultSmokeAMaterial.name = "SmokeA-Default";
+-        Texture2D tex = Resources.Load("Detonator/Textures/Smoke") as Texture2D;
+-		defaultSmokeAMaterial.SetColor("_TintColor", Color.white);
+-		defaultSmokeAMaterial.mainTexture = tex;
+-		defaultSmokeAMaterial.mainTextureScale = new Vector2(0.5f, 1f);
+-		return defaultSmokeAMaterial;
++		return defaultSmokeAMaterial ??= CreateParticleMaterial("SmokeA", "Smoke", false, Color.white, 0);
+ 	}
+-		
++
+ 	public static Material DefaultSmokeBMaterial()
+ 	{
+-		if (defaultSmokeBMaterial != null) return defaultSmokeBMaterial;
+-        
+-		//2019+ counts Alpha Blended particles as legacy, this conditional makes sure it 
+-		//doesn't break the game when run on either version
+-		if (Shader.Find("Particles/Alpha Blended"))
+-			defaultSmokeBMaterial = new Material(Shader.Find("Particles/Alpha Blended"));
+-		else if (Shader.Find("Legacy Shaders/Particles/Alpha Blended"))
+-			defaultSmokeBMaterial = new Material(Shader.Find("Legacy Shaders/Particles/Alpha Blended"));
+-		
+-		defaultSmokeBMaterial.name = "SmokeB-Default";
+-        Texture2D tex = Resources.Load("Detonator/Textures/Smoke") as Texture2D;
+-		defaultSmokeBMaterial.SetColor("_TintColor", Color.white);
+-		defaultSmokeBMaterial.mainTexture = tex;
+-		defaultSmokeBMaterial.mainTextureScale = new Vector2(0.5f, 1f);
+-		defaultSmokeBMaterial.mainTextureOffset = new Vector2(0.5f, 0f);
+-		return defaultSmokeBMaterial;
++		return defaultSmokeBMaterial ??= CreateParticleMaterial("SmokeB", "Smoke", false, Color.white, 1);
+ 	}
+-	
++
+ 	public static Material DefaultSparksMaterial()
+ 	{
+-		if (defaultSparksMaterial != null) return defaultSparksMaterial;
+-        
+-		//2019+ counts Additive particles as legacy, this conditional makes sure it 
+-		//doesn't break the game when run on either version
+-		if (Shader.Find("Particles/Additive"))
+-			defaultSparksMaterial = new Material(Shader.Find("Particles/Additive"));
+-		else if (Shader.Find("Legacy Shaders/Particles/Additive"))
+-			defaultSparksMaterial = new Material(Shader.Find("Legacy Shaders/Particles/Additive"));
+-
+-		defaultSparksMaterial.name = "Sparks-Default";
+-        Texture2D tex = Resources.Load("Detonator/Textures/GlowDot") as Texture2D;
+-		defaultSparksMaterial.SetColor("_TintColor", Color.white);
+-		defaultSparksMaterial.mainTexture = tex;
+-		return defaultSparksMaterial;
++		return defaultSparksMaterial ??= CreateParticleMaterial("Sparks", "GlowDot", true, Color.white);
+ 	}
+-	
+-	public static Material DefaultShockwaveMaterial()
+-	{	
+-		if (defaultShockwaveMaterial != null) return defaultShockwaveMaterial;
+-        
+-		//2019+ counts Additive particles as legacy, this conditional makes sure it 
+-		//doesn't break the game when run on either version
+-		if (Shader.Find("Particles/Additive"))
+-			defaultShockwaveMaterial = new Material(Shader.Find("Particles/Additive"));
+-		else if (Shader.Find("Legacy Shaders/Particles/Additive"))
+-			defaultShockwaveMaterial = new Material(Shader.Find("Legacy Shaders/Particles/Additive"));
+ 
+-		defaultShockwaveMaterial.name = "Shockwave-Default";
+-        Texture2D tex = Resources.Load("Detonator/Textures/Shockwave") as Texture2D;
+-		defaultShockwaveMaterial.SetColor("_TintColor", new Color(0.1f,0.1f,0.1f,1f));
+-		defaultShockwaveMaterial.mainTexture = tex;
+-		return defaultShockwaveMaterial;
++	public static Material DefaultShockwaveMaterial()
++	{
++		return defaultShockwaveMaterial ??= CreateParticleMaterial("Shockwave", "Shockwave", true,
++			new Color(0.1f, 0.1f, 0.1f, 1f));
+ 	}
+-	
++
+ 	public static Material DefaultGlowMaterial()
+ 	{
+-		if (defaultGlowMaterial != null) return defaultGlowMaterial;
+-        
+-		//2019+ counts Additive particles as legacy, this conditional makes sure it 
+-		//doesn't break the game when run on either version
+-		if (Shader.Find("Particles/Additive"))
+-			defaultGlowMaterial = new Material(Shader.Find("Particles/Additive"));
+-		else if (Shader.Find("Legacy Shaders/Particles/Additive"))
+-			defaultGlowMaterial = new Material(Shader.Find("Legacy Shaders/Particles/Additive"));
+-		
+-		defaultGlowMaterial.name = "Glow-Default";
+-        Texture2D tex = Resources.Load("Detonator/Textures/Glow") as Texture2D;
+-		defaultGlowMaterial.SetColor("_TintColor", Color.white);
+-		defaultGlowMaterial.mainTexture = tex;
+-		return defaultGlowMaterial;
++		return defaultGlowMaterial ??= CreateParticleMaterial("Glow", "Glow", true, Color.white);
+ 	}
+-	
++
++	static Material CreateParticleMaterial(string name, string textureName, bool additive, Color tint, int atlasFrame = -1)
++	{
++		Shader shader = (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline != null ||
++			UnityEngine.Rendering.GraphicsSettings.defaultRenderPipeline != null)
++			? Shader.Find("Universal Render Pipeline/Particles/Unlit") : null;
++		bool useUrp = shader != null;
++		if (!useUrp)
++		{
++			string shaderName = additive ? "Particles/Additive" : "Particles/Alpha Blended";
++			shader = Shader.Find(shaderName) ?? Shader.Find("Legacy Shaders/" + shaderName);
++		}
++
++		var material = new Material(shader) { name = name + "-Default" };
++		if (useUrp)
++		{
++			const float transparentSurface = 1f;
++			material.SetFloat("_Surface", transparentSurface);
++			material.SetFloat("_Blend", additive ? 2f : 0f);
++			material.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
++			material.SetFloat("_DstBlend", (float)(additive ? UnityEngine.Rendering.BlendMode.One :
++				UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha));
++			material.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
++			material.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
++			material.SetFloat("_ZWrite", 0f);
++			material.SetOverrideTag("RenderType", "Transparent");
++			material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
++			material.SetShaderPassEnabled("DepthOnly", false);
++			material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
++		}
++		material.SetColor(useUrp ? "_BaseColor" : "_TintColor", tint);
++		material.mainTexture = Resources.Load<Texture2D>("Detonator/Textures/" + textureName);
++		if (atlasFrame >= 0)
++		{
++			material.mainTextureScale = new Vector2(0.5f, 1f);
++			material.mainTextureOffset = new Vector2(atlasFrame * 0.5f, 0f);
++		}
++		return material;
++	}
++
+ 	public static Material DefaultHeatwaveMaterial()
+ 	{
+-        //Unity Pro Only
+-        if (SystemInfo.supportsImageEffects)
+-        {
+-            if (defaultHeatwaveMaterial != null) return defaultHeatwaveMaterial;
+-            defaultHeatwaveMaterial = new Material(Shader.Find("HeatDistort"));
+-            defaultHeatwaveMaterial.name = "Heatwave-Default";
+-            Texture2D tex = Resources.Load("Detonator/Textures/Heatwave") as Texture2D;
+-            defaultHeatwaveMaterial.SetTexture("_BumpMap", tex);
+-            return defaultHeatwaveMaterial;
+-        }
+-        else
+-        {
+-            return null;
+-        }
++        if (defaultHeatwaveMaterial != null) return defaultHeatwaveMaterial;
++        Shader shader = Shader.Find("HeatDistort");
++        if (shader == null) return null;
++        defaultHeatwaveMaterial = new Material(shader);
++        defaultHeatwaveMaterial.name = "Heatwave-Default";
++        Texture2D tex = Resources.Load("Detonator/Textures/Heatwave") as Texture2D;
++        defaultHeatwaveMaterial.SetTexture("_BumpMap", tex);
++        return defaultHeatwaveMaterial;
+ 	}
+ }
+diff --git a/Assets/Detonator Explosion Framework/System/DetonatorBurstEmitter.cs b/Assets/Detonator Explosion Framework/System/DetonatorBurstEmitter.cs
+index cd88155..f8b66c6 100644
+--- a/Assets/Detonator Explosion Framework/System/DetonatorBurstEmitter.cs	
++++ b/Assets/Detonator Explosion Framework/System/DetonatorBurstEmitter.cs	
+@@ -31,7 +31,6 @@ public class DetonatorBurstEmitter : DetonatorComponent
+ 	public bool useExplicitSizeCurve = false;
+ 	public AnimationCurve SizeOverLifetimeCurve = new AnimationCurve();
+ 	private ParticleSystem.MinMaxCurve _psSoLMMCurve;
+-	ParticleSystemRenderMode _psRenderMode = ParticleSystemRenderMode.Billboard;
+ 
+ 	private float _baseDamping = 0.1300004f;
+ 	private float _baseSize = 1f;
+@@ -84,9 +83,11 @@ public class DetonatorBurstEmitter : DetonatorComponent
+ 		_psColorOverLifetime = _particleSystem.colorOverLifetime;
+ 		_psShape = _particleSystem.shape;
+ 
++		_particleSystem.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
++		_psMain.playOnAwake = false;
+ 		_psMain.loop = false;
+ 		_psMain.startSpeed = 0f;
+-		_psMain.randomizeRotationDirection = .5f;
++		_psMain.flipRotation = .5f;
+ 
+ 		_psEmission.rateOverTime = 0;
+ 		_psEmission.SetBursts(new ParticleSystem.Burst[] { new ParticleSystem.Burst(0.0f, 1, 1)});   
+@@ -102,8 +103,8 @@ public class DetonatorBurstEmitter : DetonatorComponent
+ 		_psShape.shapeType = ParticleSystemShapeType.Sphere;
+ 		_psShape.radius = 0.1f;
+ 
+-		_psRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+-		_psRenderer.receiveShadows = true;
++		_psRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
++		_psRenderer.receiveShadows = false;
+ 
+ 		//Just to start and make sure there is no interference
+ 		_psEmission.enabled = false;
+@@ -113,8 +114,8 @@ public class DetonatorBurstEmitter : DetonatorComponent
+ 		_psVelocityOverLifetime.dampen = _baseDamping;
+ 
+ 		_psRenderer.maxParticleSize = maxScreenSize;
+-		_psRenderer.material = material;
+-		_psRenderer.material.color = Color.white;
++		// Detonator creates emitters before assigning their particle materials.
++		_psRenderer.enabled = false;
+ 
+ 		//Defaulting to a linear curve
+ 		if (!useExplicitSizeCurve)
+@@ -135,7 +136,6 @@ public class DetonatorBurstEmitter : DetonatorComponent
+ 	private float _emitTime;
+ 	private float speed = 3.0f;
+ 	private float initFraction = 0.1f;
+-	static float epsilon = 0.01f;
+ 	
+ 	void Update () 
+ 	{		
+@@ -179,7 +179,7 @@ public class DetonatorBurstEmitter : DetonatorComponent
+ 	
+     override public void Explode()
+     {
+-		if (on)
++		if (on && material != null && material.shader != null && material.shader.isSupported)
+ 		{			
+ 			if (useWorldSpace)
+ 				_psMain.simulationSpace = ParticleSystemSimulationSpace.World; 
+@@ -196,6 +196,9 @@ public class DetonatorBurstEmitter : DetonatorComponent
+ 			}
+ 			if (_explodeDelay <= 0) 
+ 			{				
++				_psRenderer.sharedMaterial = material;
++				_psRenderer.enabled = true;
++				if (!_particleSystem.isPlaying) _particleSystem.Play(false);
+ 				if (useExplicitColorAnimation)
+ 				{
+ 					float timeDivision = 1.0f / colorAnimation.Length;
+@@ -275,7 +278,6 @@ public class DetonatorBurstEmitter : DetonatorComponent
+ 				}
+ 				
+ 				_psMain.startLifetime = _tmpDuration;
+-				_psRenderer.material = material;
+ 					
+ 				_emitTime = Time.time;
+ 				_delayedExplosionStarted = false;
+diff --git a/Assets/Detonator Explosion Framework/System/DetonatorHeatwave.cs b/Assets/Detonator Explosion Framework/System/DetonatorHeatwave.cs
+index fa78072..f5a3ced 100644
+--- a/Assets/Detonator Explosion Framework/System/DetonatorHeatwave.cs	
++++ b/Assets/Detonator Explosion Framework/System/DetonatorHeatwave.cs	
+@@ -39,7 +39,6 @@ public class DetonatorHeatwave : DetonatorComponent {
+ 			}
+ 		}
+ 		
+-        //_heatwave doesn't get defined unless SystemInfo.supportsImageEffects is true, checked in Explode()
+ 		if (_heatwave)
+ 		{
+ 			// billboard it so it always faces the camera - can't use regular lookat because the built in Unity plane is lame
+@@ -61,39 +60,35 @@ public class DetonatorHeatwave : DetonatorComponent {
+ 	
+ 	override public void Explode()
+ 	{
+-        //try to early out if we can't draw this (not sure if this also gets us out of Unity Indie)
+-        if (SystemInfo.supportsImageEffects)
+-        {
+-            if ((detailThreshold > detail) || !on) return;
++        if ((detailThreshold > detail) || !on) return;
+ 
+-            if (!_delayedExplosionStarted)
+-            {
+-                _explodeDelay = explodeDelayMin + (Random.value * (explodeDelayMax - explodeDelayMin));
+-            }
+-            if (_explodeDelay <= 0)
+-            {
+-                //incoming size is based on 1, so we multiply here
+-                _startSize = 0f;
+-                _maxSize = size * 10f;
++        if (!_delayedExplosionStarted)
++        {
++            _explodeDelay = explodeDelayMin + (Random.value * (explodeDelayMax - explodeDelayMin));
++        }
++        if (_explodeDelay <= 0)
++        {
++            //incoming size is based on 1, so we multiply here
++            _startSize = 0f;
++            _maxSize = size * 10f;
+ 
+-                _material = new Material(Shader.Find("HeatDistort"));
+-                _heatwave = GameObject.CreatePrimitive(PrimitiveType.Plane);
+-				_heatwave.name = "Heatwave";
+-				_heatwave.transform.parent = this.transform;
+-				Destroy(_heatwave.GetComponent(typeof(MeshCollider)));
++            _material = new Material(Shader.Find("HeatDistort"));
++            _heatwave = GameObject.CreatePrimitive(PrimitiveType.Plane);
++			_heatwave.name = "Heatwave";
++			_heatwave.transform.parent = this.transform;
++			Destroy(_heatwave.GetComponent(typeof(MeshCollider)));
+ 
+-                if (!heatwaveMaterial) heatwaveMaterial = MyDetonator().heatwaveMaterial;
+-                _material.CopyPropertiesFromMaterial(heatwaveMaterial);
+-                _heatwave.GetComponent<Renderer>().material = _material;
+-                _heatwave.transform.parent = this.transform;
++            if (!heatwaveMaterial) heatwaveMaterial = MyDetonator().heatwaveMaterial;
++            _material.CopyPropertiesFromMaterial(heatwaveMaterial);
++            _heatwave.GetComponent<Renderer>().material = _material;
++            _heatwave.transform.parent = this.transform;
+ 
+-                _delayedExplosionStarted = false;
+-                _explodeDelay = 0f;
+-            }
+-            else
+-            {
+-                _delayedExplosionStarted = true;
+-            }
++            _delayedExplosionStarted = false;
++            _explodeDelay = 0f;
++        }
++        else
++        {
++            _delayedExplosionStarted = true;
+         }
+ 	}
+ 	
+diff --git a/Assets/Detonator Explosion Framework/System/DetonatorSpray.cs b/Assets/Detonator Explosion Framework/System/DetonatorSpray.cs
+index c15a5ff..7c082bd 100644
+--- a/Assets/Detonator Explosion Framework/System/DetonatorSpray.cs	
++++ b/Assets/Detonator Explosion Framework/System/DetonatorSpray.cs	
+@@ -69,8 +69,8 @@ public class DetonatorSpray : DetonatorComponent {
+ 						);
+ 				}
+ 
+-				chunk.GetComponent<Rigidbody>().velocity = Vector3.Scale(randVec.normalized,velocityVec);
+-				chunk.GetComponent<Rigidbody>().velocity = Vector3.Scale(randVec.normalized,velocityVec);
++				chunk.GetComponent<Rigidbody>().linearVelocity = Vector3.Scale(randVec.normalized,velocityVec);
++				chunk.GetComponent<Rigidbody>().linearVelocity = Vector3.Scale(randVec.normalized,velocityVec);
+ 				Destroy(chunk, (duration * timeScale)); 
+ 
+ 				_delayedExplosionStarted = false;

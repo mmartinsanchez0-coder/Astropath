@@ -28,7 +28,9 @@ public static class MissionContent
     static readonly HashSet<string> MainMoons = new HashSet<string>
         { "Moon", "Io", "Europa", "Ganymede", "Callisto", "Titan", "Triton" };
 
-    /// <summary>1 = planetas, 2 = planetas + satélites principales, 3 = cualquier cuerpo.</summary>
+    /// <summary>
+    /// Returns the minimum mission level for the specified body.
+    /// </summary>
     public static int LevelOf(string id)
     {
         Entry e;
@@ -38,34 +40,53 @@ public static class MissionContent
         return 3;
     }
 
-    /// <summary>Nombre sin artículo ("Tierra", "Luna") para etiquetas.</summary>
+    /// <summary>
+    /// Returns the display name with any leading Spanish article removed.
+    /// </summary>
     public static string GetShortName(string id)
     {
         string n = GetName(id);
         return n.StartsWith("la ") ? n.Substring(3) : n;
     }
 
+    /// <summary>
+    /// Returns the Spanish display name or the original identifier when the body is unknown.
+    /// </summary>
     public static string GetName(string id)
     {
         Entry e; return Entries.TryGetValue(id, out e) ? e.Name : id;
     }
 
+    /// <summary>
+    /// Returns the Spanish phrase used to describe the destination type in the briefing.
+    /// </summary>
     public static string GetKindPhrase(string id)
     {
         Entry e; return Entries.TryGetValue(id, out e) ? e.Kind : "el cuerpo";
     }
 
+    /// <summary>
+    /// Checks whether the body is registered as a dwarf planet.
+    /// </summary>
     public static bool IsDwarfPlanet(string id)
     {
         Entry e; return Entries.TryGetValue(id, out e) && e.Kind == "el planeta enano";
     }
 
+    /// <summary>
+    /// Checks whether mission clues exist for the specified body.
+    /// </summary>
     public static bool HasHints(string id)
     {
         Entry e; return Entries.TryGetValue(id, out e) && e.Hints != null && e.Hints.Length > 0;
     }
 
-    /// <summary>Devuelve 'count' pistas distintas elegidas al azar.</summary>
+    /// <summary>
+    /// Selects up to the requested number of distinct random clues for a body.
+    /// </summary>
+    /// <param name="id">The celestial body identifier.</param>
+    /// <param name="count">The maximum number of clues to return.</param>
+    /// <returns>Randomized clues without duplicates, or an empty array when the body has no clues.</returns>
     public static string[] PickHints(string id, int count)
     {
         Entry e;
@@ -81,6 +102,9 @@ public static class MissionContent
         return picked.ToArray();
     }
 
+    /// <summary>
+    /// Selects a random fact for the specified body, using the generic fallback if none are available.
+    /// </summary>
     public static string RandomFact(string id)
     {
         Entry e;
@@ -89,16 +113,25 @@ public static class MissionContent
         return e.Facts[Rng.Next(e.Facts.Length)];
     }
 
+    /// <summary>
+    /// Selects a random fact from the dedicated Sun fact list.
+    /// </summary>
     public static string RandomSunFact()
     {
         return SunFacts[Rng.Next(SunFacts.Length)];
     }
 
+    /// <summary>
+    /// Registers a body's display name, category, clues and facts under its identifier.
+    /// </summary>
     static void Add(string id, string name, string kind, string[] hints, string[] facts)
     {
         Entries[id] = new Entry { Name = name, Kind = kind, Hints = hints, Facts = facts };
     }
 
+    /// <summary>
+    /// Populates the mission catalog with localized content for the supported celestial bodies.
+    /// </summary>
     static MissionContent()
     {
         const string P = "el planeta", S = "el satélite", D = "el planeta enano";

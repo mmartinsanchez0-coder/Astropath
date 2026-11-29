@@ -1,7 +1,7 @@
 using UnityEngine;
 using System.Collections.Generic;
 
-public class NewMonoBehaviourScript : MonoBehaviour
+public class AnimateCockpitControls : MonoBehaviour
 {
     [SerializeField] Transform _joystick;
 
@@ -17,10 +17,15 @@ public class NewMonoBehaviourScript : MonoBehaviour
     Vector3 _joystickEuler;
     Vector3 _joystickEulerVelocity;
 
+    public IReadOnlyList<Transform> Throttles => _throttles;
+
     IMovementControls ControlInput => _movementInput != null ? _movementInput.MovementControls : null;
 
 
     // Update is called once per frame
+    /// <summary>
+    /// Smooths the joystick rotation and moves the throttle handles to reflect the current flight inputs.
+    /// </summary>
     void Update()
     {
         IMovementControls controls = ControlInput;

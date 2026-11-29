@@ -33,8 +33,11 @@ public class ShipController : MonoBehaviour
     /// <summary>Velocidad actual en unidades/segundo (la usa SolarSystemManager).</summary>
     public Vector3 Velocity => _velocity;
 
-    IMovementControls ControlInput => _movementInput.MovementControls;
+    IMovementControls ControlInput => _movementInput != null ? _movementInput.MovementControls : null;
 
+    /// <summary>
+    /// Caches the engine effects and configures the rigidbody for transform-driven flight.
+    /// </summary>
     void Awake()
     {
         // La nave NO se mueve con la física: se mueve directamente con el Transform en Update.
@@ -52,8 +55,14 @@ public class ShipController : MonoBehaviour
         _currentSpeed = 0f;
     }
 
+    /// <summary>
+    /// Samples controls, updates thrust and heading, checks for asteroid impacts and applies the resulting movement.
+    /// </summary>
     void Update()
     {
+        if (ControlInput is AndroidFlightControls mobile)
+            mobile.Sample(_flightControlsEnabled && !MobileExitMenu.BlocksInput);
+
         if (!_flightControlsEnabled)
         {
             _thrustAmount = _pitchAmount = _rollAmount = _yawAmount = 0f;
@@ -75,10 +84,30 @@ public class ShipController : MonoBehaviour
         float dt = Time.deltaTime;
         UpdateForwardSpeed(dt);
         Vector3 moveDirection = UpdateRotation(dt);
+        SolarSystemManager solarSystem = SolarSystemManager.Instance;
+        if (solarSystem != null)
+        {
+            float limit = solarSystem.GetAsteroidSpeedLimit(transform.position, dt);
+            _currentSpeed = Mathf.Clamp(_currentSpeed, -limit, limit);
+        }
+
         _velocity = moveDirection * _currentSpeed;
-        transform.position += _velocity * dt;
+        Vector3 destination = transform.position + _velocity * dt;
+        if (solarSystem != null && solarSystem.TryHitAsteroid(transform.position, destination, out Vector3 impact))
+        {
+            destination = impact;
+            _currentSpeed = 0f;
+            _velocity = Vector3.zero;
+        }
+        if (solarSystem == null || !solarSystem.MoveFreeFlightShip(transform, destination))
+            transform.position = destination;
+        _engineVfx?.SetFlightSpeed(SpeedPercent / 100f);
     }
 
+    /// <summary>
+    /// Enables or disables pilot input and clears motion and thrust effects when control is disabled.
+    /// </summary>
+    /// <param name="enabled">Whether the ship should respond to pilot controls.</param>
     public void SetFlightControlsEnabled(bool enabled)
     {
         _flightControlsEnabled = enabled;
@@ -87,6 +116,10 @@ public class ShipController : MonoBehaviour
         _thrustAmount = _pitchAmount = _rollAmount = _yawAmount = 0f;
         _currentSpeed = 0f;
         _velocity = Vector3.zero;
+        _engineVfx?.SetThrottle(0f);
+        _engineVfx?.SetFlightSpeed(0f);
+        if (ControlInput is AndroidFlightControls mobile)
+            mobile.Sample(false);
     }
 
     /// <summary>Velocidad con signo en % del máximo (-100..100). La muestra CockpitHud.</summary>
@@ -102,6 +135,9 @@ public class ShipController : MonoBehaviour
     /// <summary>Velocidad actual con signo en unidades/segundo.</summary>
     public float CurrentSpeed => _currentSpeed;
 
+    /// <summary>
+    /// Applies acceleration or braking and clamps the resulting speed to the configured limits.
+    /// </summary>
     void UpdateForwardSpeed(float dt)
     {
         // W accelerates forward. S brakes the current motion without crossing
@@ -114,21 +150,27 @@ public class ShipController : MonoBehaviour
     }
 
     // Aplica el giro de este frame y devuelve la dirección de avance.
+    /// <summary>
+    /// Rotates the ship from the current input and returns its travel direction, projecting it onto the orbital plane when pitch and roll are disabled.
+    /// </summary>
+    /// <param name="dt">The current frame duration in seconds.</param>
+    /// <returns>The unit vector along which the ship should travel.</returns>
     Vector3 UpdateRotation(float dt)
     {
         Quaternion current = transform.rotation;
+        float yawDegrees = _yawAmount * (ControlInput is AndroidFlightControls
+            ? AndroidFlightControls.TurnDegreesPerSecond * dt : _mouseDegreesPerInput);
 
         if (_allowPitchAndRoll)
         {
             float pitchDegrees = _pitchAmount * _mouseDegreesPerInput;
-            float yawDegrees = _yawAmount * _mouseDegreesPerInput;
             float rollDegrees = -_rollAmount * _rollTurnRate * Mathf.Rad2Deg * dt;
             transform.rotation = current * Quaternion.Euler(pitchDegrees, yawDegrees, rollDegrees);
             return transform.forward;
         }
 
         // Solo guiñada (izquierda/derecha) alrededor del eje vertical del mundo.
-        Quaternion yawed = Quaternion.AngleAxis(_yawAmount * _mouseDegreesPerInput, Vector3.up) * current;
+        Quaternion yawed = Quaternion.AngleAxis(yawDegrees, Vector3.up) * current;
         Vector3 flatForward = yawed * Vector3.forward;
         flatForward.y = 0f;
         if (flatForward.sqrMagnitude < 1e-4f) flatForward = Vector3.forward;

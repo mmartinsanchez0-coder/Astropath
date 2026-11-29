@@ -6,8 +6,7 @@ using UnityEngine.UI;
 
 /// <summary>
 /// Panel de misión (briefing y resultado) dibujado con uGUI en lugar de IMGUI.
-/// Se construye por código, no necesita EventSystem: los botones se detectan con el ratón
-/// del nuevo Input System y también con el teclado (Enter/Espacio, R).
+/// Se construye por código y maneja ratón, pantalla táctil y atajos de teclado.
 /// Las esquinas redondeadas y los degradados se generan por código (sin imágenes externas).
 /// </summary>
 public class MissionPanel : MonoBehaviour
@@ -47,11 +46,15 @@ public class MissionPanel : MonoBehaviour
     int _preselected = 1;
     Font _font;
     float _shownAt;
+    int _openedFrame;
     bool _isResult;
     Color _themeColor = Cyan;
 
     public bool IsVisible { get { return _canvas != null && _canvas.gameObject.activeSelf; } }
 
+    /// <summary>
+    /// Creates the mission panel under the specified parent and builds its canvas.
+    /// </summary>
     public static MissionPanel Create(Transform parent)
     {
         GameObject go = new GameObject("Mission Panel");
@@ -64,6 +67,9 @@ public class MissionPanel : MonoBehaviour
     // ---------------------------------------------------------------- sprites procedurales
 
     // Rectángulo redondeado (9-slice) con degradado vertical opcional.
+    /// <summary>
+    /// Creates and caches a rounded sprite with a vertical color gradient.
+    /// </summary>
     public static Sprite Rounded(int radius, Color top, Color bottom)
     {
         string key = radius + "|" + top + "|" + bottom;
@@ -98,10 +104,16 @@ public class MissionPanel : MonoBehaviour
         return sprite;
     }
 
+    /// <summary>
+    /// Returns a rounded white sprite suitable for tinting.
+    /// </summary>
     public static Sprite Solid(int radius) { return Rounded(radius, Color.white, Color.white); }
 
     // ---------------------------------------------------------------- construcción
 
+    /// <summary>
+    /// Builds the shared panel layout, including the backdrop, content containers and action buttons.
+    /// </summary>
     void Build()
     {
         _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -206,6 +218,9 @@ public class MissionPanel : MonoBehaviour
         canvasObject.SetActive(false);
     }
 
+    /// <summary>
+    /// Creates an image and configures supplied sprites for sliced resizing.
+    /// </summary>
     Image Img(Sprite sprite, Transform parent, string name, Vector2 size, Vector2 pos, Color color)
     {
         Image img = NewImage(parent, name, size, pos, color);
@@ -215,6 +230,9 @@ public class MissionPanel : MonoBehaviour
     }
 
     // Imagen que toma el color del tema (cian / verde / naranja).
+    /// <summary>
+    /// Creates an image that follows the panel's accent color and optional pulse animation.
+    /// </summary>
     Image Themed(Sprite sprite, Transform parent, string name, Vector2 size, Vector2 pos, float alpha, float pulse)
     {
         Image img = Img(sprite, parent, name, size, pos, new Color(Cyan.r, Cyan.g, Cyan.b, alpha));
@@ -222,6 +240,9 @@ public class MissionPanel : MonoBehaviour
         return img;
     }
 
+    /// <summary>
+    /// Adds an image with the specified size, position and color.
+    /// </summary>
     Image NewImage(Transform parent, string name, Vector2 size, Vector2 pos, Color color)
     {
         GameObject go = new GameObject(name, typeof(RectTransform), typeof(Image));
@@ -236,6 +257,9 @@ public class MissionPanel : MonoBehaviour
         return img;
     }
 
+    /// <summary>
+    /// Adds a text label with the requested font style and layout.
+    /// </summary>
     Text NewText(Transform parent, string name, int size, FontStyle style, Color color,
                  TextAnchor anchor, Vector2 box, Vector2 pos)
     {
@@ -257,6 +281,9 @@ public class MissionPanel : MonoBehaviour
         return t;
     }
 
+    /// <summary>
+    /// Creates the visual elements for a mission action button.
+    /// </summary>
     Btn NewButton(string name, Vector2 size)
     {
         Image glow = Img(Solid(24), _card, name + "Glow", size + new Vector2(18f, 18f), Vector2.zero,
@@ -269,6 +296,11 @@ public class MissionPanel : MonoBehaviour
 
     // ---------------------------------------------------------------- API pública
 
+    /// <summary>
+    /// Shows the difficulty cards and stores the callback for level selection.
+    /// </summary>
+    /// <param name="preselected">The initially highlighted difficulty level.</param>
+    /// <param name="onSelected">The callback that receives the selected level.</param>
     public void ShowLevelSelect(int preselected, Action<int> onSelected)
     {
         _isResult = false;
@@ -323,6 +355,12 @@ public class MissionPanel : MonoBehaviour
         Open();
     }
 
+    /// <summary>
+    /// Shows the destination category and clues with an action to accept the mission.
+    /// </summary>
+    /// <param name="kindPhrase">The localized description of the destination category.</param>
+    /// <param name="hints">The clues to display in order.</param>
+    /// <param name="onAccept">The callback invoked when the player accepts the mission.</param>
     public void ShowBriefing(string kindPhrase, string[] hints, Action onAccept)
     {
         _levelMode = false;
@@ -369,6 +407,16 @@ public class MissionPanel : MonoBehaviour
         Open();
     }
 
+    /// <summary>
+    /// Shows the mission outcome, a fact and actions to start another mission or quit.
+    /// </summary>
+    /// <param name="success">Whether the mission succeeded.</param>
+    /// <param name="heading">The result title.</param>
+    /// <param name="headline">The message that explains the outcome.</param>
+    /// <param name="factTitle">The title of the fact section.</param>
+    /// <param name="fact">The fact text.</param>
+    /// <param name="onAnother">The action to start another mission.</param>
+    /// <param name="onExit">The action to quit the game.</param>
     public void ShowResult(bool success, string heading, string headline, string factTitle, string fact,
                            Action onAnother, Action onExit)
     {
@@ -394,6 +442,9 @@ public class MissionPanel : MonoBehaviour
         Open();
     }
 
+    /// <summary>
+    /// Hides the mission panel canvas.
+    /// </summary>
     public void Hide()
     {
         if (_canvas != null) _canvas.gameObject.SetActive(false);
@@ -401,6 +452,9 @@ public class MissionPanel : MonoBehaviour
 
     // ---------------------------------------------------------------- interno
 
+    /// <summary>
+    /// Changes the accent color of the mission panel.
+    /// </summary>
     void SetTheme(Color c)
     {
         _themeColor = c;
@@ -411,6 +465,9 @@ public class MissionPanel : MonoBehaviour
         ApplyThemeColors();
     }
 
+    /// <summary>
+    /// Applies the current accent color and stored opacity to themed elements.
+    /// </summary>
     void ApplyThemeColors()
     {
         foreach (ThemeItem t in _themed)
@@ -418,6 +475,9 @@ public class MissionPanel : MonoBehaviour
                 t.image.color = new Color(_themeColor.r, _themeColor.g, _themeColor.b, t.alpha);
     }
 
+    /// <summary>
+    /// Updates the button label, position, accent and callback, or hides the button if it has no label.
+    /// </summary>
     void SetButton(Btn b, string text, Vector2 pos, Color color, Action onClick)
     {
         b.visible = text != null;
@@ -430,18 +490,28 @@ public class MissionPanel : MonoBehaviour
         b.glow.color = new Color(color.r, color.g, color.b, 0.3f);
     }
 
+    /// <summary>
+    /// Shows the canvas and resets the fade-in and input timing.
+    /// </summary>
     void Open()
     {
         _canvas.gameObject.SetActive(true);
         _shownAt = Time.unscaledTime;
+        _openedFrame = Time.frameCount;
         _group.alpha = 0f;
     }
 
+    /// <summary>
+    /// Uppercases the first character of a nonempty string.
+    /// </summary>
     static string Capitalize(string s)
     {
         return string.IsNullOrEmpty(s) ? s : char.ToUpperInvariant(s[0]) + s.Substring(1);
     }
 
+    /// <summary>
+    /// Updates difficulty card highlighting and submits the level selected by pointer or keyboard.
+    /// </summary>
     void UpdateLevelSelect(Vector2 mouse, bool click, float pulse)
     {
         int chosen = 0;
@@ -477,11 +547,17 @@ public class MissionPanel : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Checks whether the pointer lies inside a button's screen-space rectangle.
+    /// </summary>
     bool Hover(Btn b, Vector2 mouse)
     {
         return b.visible && RectTransformUtility.RectangleContainsScreenPoint(b.rect, mouse, null);
     }
 
+    /// <summary>
+    /// Animates the panel and dispatches pointer and keyboard actions when the pause dialog allows input.
+    /// </summary>
     void Update()
     {
         if (!IsVisible) return;
@@ -506,9 +582,18 @@ public class MissionPanel : MonoBehaviour
             s.image.color = c;
         }
 
+        if (MobileExitMenu.BlocksInput) return;
+
         Mouse mouse = Mouse.current;
         Vector2 pos = mouse != null ? mouse.position.ReadValue() : new Vector2(-1f, -1f);
         bool click = mouse != null && mouse.leftButton.wasPressedThisFrame;
+        var touch = Touchscreen.current?.primaryTouch;
+        if (touch != null && touch.press.isPressed)
+        {
+            pos = touch.position.ReadValue();
+            click = touch.press.wasPressedThisFrame;
+        }
+        click &= Time.frameCount != _openedFrame;
 
         if (_levelMode)
         {

@@ -9,3 +9,23 @@
 /*.csproj
 /*.sln
 /*.slnx
+/.utmp/
+/build/
+/*.apk
+/*.aab
+/*.unitypackage
+/Assets/_Recovery/
+/Assets/_Recovery.meta
+/Assets/BreakableAsteroids/
+/Assets/BreakableAsteroids.meta
+/Assets/Detonator Explosion Framework/
+/Assets/Detonator Explosion Framework.meta
+/Assets/HiRezSpaceshipsCreatorFree/
+/Assets/HiRezSpaceshipsCreatorFree.meta
+/Assets/SpaceSkies Free/
+/Assets/SpaceSkies Free.meta
+/Assets/SF_Fighter/
+/Assets/SF_Fighter.meta
+/Assets/_Creepy_Cat/
+/Assets/_Creepy_Cat.meta
+/Assets/_project/Resources/Fonts/Transcorner.ttf

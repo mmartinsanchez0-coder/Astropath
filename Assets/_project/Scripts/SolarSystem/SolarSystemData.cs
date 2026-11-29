@@ -22,6 +22,9 @@ public static class SolarSystemData
         public string Id;
         public double DiameterKm;
         public double A, E, I, L0, LonPeri, LonNode, RatePerCentury;
+        /// <summary>
+        /// Stores a celestial body's physical diameter and orbital elements for heliocentric position calculations.
+        /// </summary>
         public Planet(string id, double diameterKm, double a, double e, double i,
                       double l0, double lonPeri, double lonNode, double ratePerCentury)
         {
@@ -35,6 +38,9 @@ public static class SolarSystemData
         public string Id, Parent;
         public double DiameterKm, OrbitKm, PeriodDays, Phase0, TiltDeg;
         public bool Retrograde;
+        /// <summary>
+        /// Stores the satellite's parent, diameter and orbital parameters for parent-relative position calculations.
+        /// </summary>
         public Moon(string id, string parent, double diameterKm, double orbitKm,
                     double periodDays, double phase0, double tiltDeg, bool retrograde = false)
         {
@@ -75,6 +81,9 @@ public static class SolarSystemData
         new Moon("Triton",    "Neptune",   2707,   354800,   5.876854,   0.0,    28.32, true),
     };
 
+    /// <summary>
+    /// Uses Newton iteration to compute eccentric anomaly from mean anomaly and eccentricity.
+    /// </summary>
     static double SolveKepler(double m, double e)
     {
         double ea = m + e * Math.Sin(m);
@@ -83,8 +92,14 @@ public static class SolarSystemData
         return ea;
     }
 
-    /// <summary>Posición del planeta respecto al Sol, en unidades de Unity (Y = arriba = norte de la eclíptica).</summary>
-    /// <param name="days">Días transcurridos desde J2000 (1-ene-2000 12:00 UTC).</param>
+    /// <summary>
+    /// Computes heliocentric coordinates in Unity units from the body's orbital elements and elapsed days.
+    /// </summary>
+    /// <param name="p">The body and its heliocentric orbital elements.</param>
+    /// <param name="days">Elapsed days from the orbital epoch.</param>
+    /// <param name="ux">The X coordinate in Unity units.</param>
+    /// <param name="uy">The Y coordinate in Unity units.</param>
+    /// <param name="uz">The Z coordinate in Unity units.</param>
     public static void PlanetPosition(Planet p, double days, out double ux, out double uy, out double uz)
     {
         double l = p.L0 + p.RatePerCentury * days / 36525.0;           // longitud media (°)
@@ -113,7 +128,14 @@ public static class SolarSystemData
         uz = y * AuToUnits;
     }
 
-    /// <summary>Posición de la luna respecto a su planeta, en unidades de Unity.</summary>
+    /// <summary>
+    /// Computes a satellite's position relative to its parent in Unity units, accounting for orbital orientation.
+    /// </summary>
+    /// <param name="mo">The satellite and its orbital parameters.</param>
+    /// <param name="days">Elapsed days from the orbital epoch.</param>
+    /// <param name="ux">The X offset in Unity units.</param>
+    /// <param name="uy">The Y offset in Unity units.</param>
+    /// <param name="uz">The Z offset in Unity units.</param>
     public static void MoonOffset(Moon mo, double days, out double ux, out double uy, out double uz)
     {
         double dir = mo.Retrograde ? -1.0 : 1.0;
