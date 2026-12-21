@@ -2,6 +2,8 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using Unity.Cinemachine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
 
 /// <summary>
 /// Velocímetro y radar como instrumentos de cabina (uGUI, sin IMGUI).
@@ -49,16 +51,25 @@ public class CockpitHud : MonoBehaviour
 
     Font _font;
     Canvas _speedCanvas, _radarCanvas;
+    static CockpitHud _instance;
+    RectTransform _radarRoot;
+    bool _localRadar;
+    float _radarZoomRangeAu, _pinchStartDistance, _pinchStartRange;
+    bool _radarTapPending, _radarGestureConsumed;
+    int _pinchFirstId, _pinchSecondId;
+    Vector2 _radarTapStart;
+    readonly List<Image> _labelLinks = new List<Image>();
+    readonly List<Rect> _normalLabelRects = new List<Rect>();
     ShipController _ship;
     readonly List<SolarSystemManager.RadarContact> _contacts = new List<SolarSystemManager.RadarContact>();
 
     // Velocímetro
     Image _speedFill, _needle, _speedGlow;
-    Text _speedValue, _speedUnits, _speedMode;
+    Text _speedValue, _speedUnits, _speedMode, _speedTitle;
 
     // Radar
     RectTransform _sweep;
-    Text _radarFooter;
+    Text _radarFooter, _radarTitle, _bowLabel;
     readonly List<Image> _dots = new List<Image>();
     readonly List<Image> _halos = new List<Image>();
     readonly List<Image> _stalks = new List<Image>();
@@ -125,6 +136,7 @@ public class CockpitHud : MonoBehaviour
     /// </summary>
     void Awake()
     {
+        _instance = this;
         _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         if (_font == null) _font = Font.CreateDynamicFontFromOSFont("Arial", 24);
         _dotSprite = Disc();
@@ -145,9 +157,105 @@ public class CockpitHud : MonoBehaviour
         _speedCanvas = MakeCanvas("Speed Instrument", _speedMount, new Vector2(SpeedW, SpeedH), _speedWorldWidth, new Vector2(0f, 0f), 100);
         BuildSpeedometer(_speedCanvas.transform.GetChild(0) as RectTransform);
         _radarCanvas = MakeCanvas("Radar Instrument", _radarMount, new Vector2(RadarW, RadarH), _radarWorldWidth, new Vector2(1f, 0f), 101, _radarScale);
-        BuildRadar(_radarCanvas.transform.GetChild(0) as RectTransform);
+        _radarRoot = _radarCanvas.transform.GetChild(0) as RectTransform;
+        BuildRadar(_radarRoot);
     }
 
+    /// <summary>
+    /// Checks whether a new flight gesture starts over the cockpit radar.
+    /// </summary>
+    public static bool IsRadarPointer(Vector2 point)
+    {
+        if (_instance == null) return false;
+        if (_instance._radarCanvas == null || !_instance._radarCanvas.gameObject.activeInHierarchy) return false;
+        Camera camera = _instance._radarCanvas.renderMode == RenderMode.WorldSpace ? Camera.main : null;
+        return RectTransformUtility.RectangleContainsScreenPoint(_instance._radarRoot, point, camera);
+    }
+
+    /// <summary>Handles a single tap or a two-finger pinch without moving the cockpit instrument.</summary>
+    void Update()
+    {
+        SolarSystemManager manager = SolarSystemManager.Instance;
+        if (manager == null || !manager.ShowFlightHud || MobileExitMenu.BlocksInput)
+        {
+            ResetRadarGesture();
+            return;
+        }
+        Touchscreen screen = Touchscreen.current;
+        if (screen != null && HandleRadarTouches(screen, manager)) return;
+        Mouse mouse = Mouse.current;
+        if (mouse != null && mouse.leftButton.wasPressedThisFrame && IsRadarPointer(mouse.position.ReadValue()))
+            ToggleRadarZoom(manager);
+    }
+
+    /// <summary>Captures radar touches, scales the displayed range with finger separation and suppresses taps after pinching.</summary>
+    bool HandleRadarTouches(Touchscreen screen, SolarSystemManager manager)
+    {
+        TouchControl first = null, second = null;
+        bool radarStart = false;
+        foreach (TouchControl touch in screen.touches)
+        {
+            if (!touch.press.isPressed) continue;
+            if (first == null) first = touch;
+            else if (second == null) second = touch;
+            radarStart |= IsRadarPointer(touch.startPosition.ReadValue());
+        }
+        if (first == null)
+        {
+            bool handled = _radarTapPending || _radarGestureConsumed;
+            if (_radarTapPending && !_radarGestureConsumed) ToggleRadarZoom(manager);
+            ResetRadarGesture();
+            return handled;
+        }
+        if (second != null && (radarStart || _radarTapPending || _radarGestureConsumed))
+        {
+            _radarTapPending = false;
+            _radarGestureConsumed = true;
+            float distance = Vector2.Distance(first.position.ReadValue(), second.position.ReadValue());
+            int firstId = first.touchId.ReadValue(), secondId = second.touchId.ReadValue();
+            if (_pinchStartDistance <= 0f || firstId != _pinchFirstId || secondId != _pinchSecondId)
+            {
+                _pinchFirstId = firstId;
+                _pinchSecondId = secondId;
+                _pinchStartDistance = Mathf.Max(1f, distance);
+                _pinchStartRange = _radarZoomRangeAu > 0f ? _radarZoomRangeAu : manager.RadarRangeAu;
+            }
+            else
+            {
+                float range = Mathf.Clamp(_pinchStartRange * _pinchStartDistance / Mathf.Max(1f, distance), 0.001f, manager.RadarRangeAu);
+                _localRadar = range < manager.RadarRangeAu * 0.995f;
+                _radarZoomRangeAu = _localRadar ? range : 0f;
+            }
+            return true;
+        }
+        _pinchStartDistance = 0f;
+        if (_radarGestureConsumed) return true;
+        if (first.press.wasPressedThisFrame && radarStart)
+        {
+            _radarTapPending = true;
+            _radarTapStart = first.startPosition.ReadValue();
+        }
+        if (_radarTapPending && Vector2.Distance(first.position.ReadValue(), _radarTapStart) > Screen.height * 0.035f)
+        {
+            _radarTapPending = false;
+            _radarGestureConsumed = true;
+        }
+        return _radarTapPending || _radarGestureConsumed || radarStart;
+    }
+
+    /// <summary>Clears the current touch gesture without changing the radar range.</summary>
+    void ResetRadarGesture()
+    {
+        _radarTapPending = _radarGestureConsumed = false;
+        _pinchStartDistance = 0f;
+    }
+
+    /// <summary>Switches directly between the general and default local radar range.</summary>
+    void ToggleRadarZoom(SolarSystemManager manager)
+    {
+        _localRadar = !_localRadar;
+        _radarZoomRangeAu = _localRadar ? manager.LocalRadarRangeAu : 0f;
+    }
     // Objeto vacío fijo respecto a la cámara de cabina, en la dirección 'aim', mirando hacia fuera de la cámara
     // (la cara visible de un Canvas en espacio de mundo es la que mira a -Z).
     /// <summary>
@@ -295,7 +403,7 @@ public class CockpitHud : MonoBehaviour
     void BuildSpeedometer(RectTransform root)
     {
         BuildBezel(root, new Vector2(SpeedW, SpeedH));
-        Label(root, "Title", "VELOCIDAD", 18, FontStyle.Bold, Cyan, new Vector2(300f, 24f), new Vector2(0f, 136f));
+        _speedTitle = Label(root, "Title", "", 18, FontStyle.Bold, Cyan, new Vector2(300f, 24f), new Vector2(0f, 136f));
 
         Vector2 c = new Vector2(0f, 4f);
         const float R = 112f;
@@ -353,7 +461,7 @@ public class CockpitHud : MonoBehaviour
     void BuildRadar(RectTransform root)
     {
         BuildBezel(root, new Vector2(RadarW, RadarH));
-        Label(root, "Title", "RADAR DE NAVEGACIÓN", 17, FontStyle.Bold, Cyan, new Vector2(300f, 24f), new Vector2(0f, 168f));
+        _radarTitle = Label(root, "Title", "", 17, FontStyle.Bold, Cyan, new Vector2(300f, 24f), new Vector2(0f, 168f));
 
         Vector2 c = new Vector2(0f, RadarCy);
         _radarContent = Img(root, "Content", new Vector2(RadarR * 2f, RadarR * 2f), c, Color.clear).rectTransform;
@@ -390,11 +498,11 @@ public class CockpitHud : MonoBehaviour
         _sweep = sweep.rectTransform;
 
         // Marca de proa
-        Label(root, "Bow", "PROA", 11, FontStyle.Bold, new Color(0.6f, 0.9f, 1f, 0.9f), new Vector2(60f, 14f), c + new Vector2(0f, RadarR + 4f));
+        _bowLabel = Label(root, "Bow", "", 11, FontStyle.Bold, new Color(0.6f, 0.9f, 1f, 0.9f), new Vector2(60f, 14f), c + new Vector2(0f, RadarR + 4f));
 
         // Nave en el centro
-        Img(root, "ShipHalo", new Vector2(18f, 18f), c, new Color(1f, 1f, 1f, 0.9f), Disc());
-        Img(root, "ShipCore", new Vector2(10f, 10f), c, new Color(1f, 0.15f, 0.2f, 1f), Disc());
+        Image shipHalo = Img(root, "ShipHalo", new Vector2(18f, 18f), c, new Color(1f, 1f, 1f, 0.9f), Disc());
+        Image shipCore = Img(root, "ShipCore", new Vector2(10f, 10f), c, new Color(1f, 0.15f, 0.2f, 1f), Disc());
 
         _radarFooter = Label(root, "Footer", "", 12, FontStyle.Normal, new Color(0.72f, 0.86f, 0.94f, 0.95f),
             new Vector2(300f, 18f), new Vector2(0f, -170f));
@@ -405,6 +513,8 @@ public class CockpitHud : MonoBehaviour
         // Los contactos se dibujan dentro de _radarContent (centrado en la pantalla del radar)
         _radarContent.SetAsLastSibling();
         _radarContent.sizeDelta = new Vector2(RadarR * 2f, RadarR * 2f);
+        shipHalo.transform.SetAsLastSibling();
+        shipCore.transform.SetAsLastSibling();
     }
 
     // ---------------------------------------------------------------- actualización
@@ -418,8 +528,17 @@ public class CockpitHud : MonoBehaviour
         bool show = manager != null && manager.ShowFlightHud;
         if (_speedCanvas != null && _speedCanvas.gameObject.activeSelf != show) _speedCanvas.gameObject.SetActive(show);
         if (_radarCanvas != null && _radarCanvas.gameObject.activeSelf != show) _radarCanvas.gameObject.SetActive(show);
-        if (!show) return;
+        if (!show)
+        {
+            _localRadar = false;
+            _radarZoomRangeAu = 0f;
+            ResetRadarGesture();
+            return;
+        }
 
+        _speedTitle.text = Localization.Text("VELOCIDAD", "SPEED", "VELOCITAT");
+        _radarTitle.text = Localization.Text("RADAR · PUNTOS ", "RADAR · POINTS ", "RADAR · PUNTS ") + MissionScoreHistory.CurrentScore;
+        _bowLabel.text = Localization.Text("PROA", "BOW", "PROA");
         if (_ship == null) _ship = FindAnyObjectByType<ShipController>();
         UpdateSpeedometer();
         UpdateRadar(manager);
@@ -445,7 +564,8 @@ public class CockpitHud : MonoBehaviour
         _speedValue.text = Mathf.RoundToInt(Mathf.Abs(signed)).ToString();
         _speedValue.color = reverse ? Amber : Color.white;
         _speedUnits.text = Mathf.Abs(_ship.CurrentSpeed).ToString("N0") + " u/s";
-        _speedMode.text = reverse ? "MARCHA ATRÁS" : (mag > 0.995f ? "VELOCIDAD MÁXIMA" : "");
+        _speedMode.text = reverse ? Localization.Text("MARCHA ATRÁS", "REVERSE", "MARXA ENRERE") :
+            (mag > 0.995f ? Localization.Text("VELOCIDAD MÁXIMA", "MAXIMUM SPEED", "VELOCITAT MÀXIMA") : "");
     }
 
     /// <summary>
@@ -454,16 +574,32 @@ public class CockpitHud : MonoBehaviour
     void UpdateRadar(SolarSystemManager manager)
     {
         _sweep.localRotation = Quaternion.Euler(0f, 0f, -Time.unscaledTime * 110f % 360f);
-        _radarFooter.text = "PROA ↑  ·  ALCANCE " + manager.RadarRangeAu.ToString("0.#") + " UA";
+        string unit = Localization.Text(" UA", " AU", " UA");
+        _radarFooter.text = _localRadar
+            ? "ZOOM " + _radarZoomRangeAu.ToString("0.###") + unit + Localization.Text(" · VOLVER", " · BACK", " · TORNAR")
+            : Localization.Text("TOCA PARA AMPLIAR", "TAP TO ZOOM", "TOCA PER AMPLIAR");
+        _radarFooter.color = _localRadar ? Cyan : new Color(0.72f, 0.86f, 0.94f, 0.95f);
 
         for (int i = 0; i < 3; i++)
         {
-            float au = manager.GetRadarRingAu((i + 1) / 3f);
-            _ringLabels[i].text = (au < 1f ? au.ToString("0.00") : au.ToString("0.#")) + " UA";
+            _ringLabels[i].gameObject.SetActive(!_localRadar);
+            float au = manager.GetRadarRingAu((i + 1) / 3f, _localRadar, _radarZoomRangeAu);
+            _ringLabels[i].text = (au < 1f ? au.ToString("0.00") : au.ToString("0.#")) + unit;
         }
 
-        manager.FillRadarContacts(_contacts);
+        manager.FillRadarContacts(_contacts, _localRadar, _radarZoomRangeAu);
         EnsurePool(_contacts.Count);
+        _normalLabelRects.Clear();
+        if (_localRadar)
+        {
+            _normalLabelRects.Add(new Rect(-12f, -12f, 24f, 24f));
+            foreach (var contact in _contacts)
+            {
+                Vector2 marker = contact.position * RadarR;
+                float diameter = Mathf.Max(5f, contact.size * 1.15f) + 4f;
+                _normalLabelRects.Add(new Rect(marker - Vector2.one * diameter * 0.5f, Vector2.one * diameter));
+            }
+        }
         for (int i = 0; i < _dots.Count; i++)
         {
             bool used = i < _contacts.Count;
@@ -471,6 +607,7 @@ public class CockpitHud : MonoBehaviour
             _dots[i].gameObject.SetActive(used);
             _halos[i].gameObject.SetActive(used && _contacts[i].isSun);
             _stalks[i].gameObject.SetActive(used);
+            _labelLinks[i].gameObject.SetActive(false);
             if (!used) continue;
 
             SolarSystemManager.RadarContact contact = _contacts[i];
@@ -481,12 +618,31 @@ public class CockpitHud : MonoBehaviour
             _dots[i].color = contact.color;
             if (_names[i].gameObject.activeSelf)
             {
-                // El nombre va a la derecha del punto, o a la izquierda si el punto está cerca del borde derecho
-                bool left = p.x > RadarR * 0.45f;
-                _names[i].alignment = left ? TextAnchor.MiddleRight : TextAnchor.MiddleLeft;
-                _names[i].rectTransform.anchoredPosition = p + new Vector2(left ? -(s * 0.5f + 4f) - 50f : (s * 0.5f + 4f) + 50f, 0f);
+                _names[i].fontSize = _localRadar ? 19 : 13;
                 _names[i].text = contact.label;
-                _names[i].color = new Color(contact.color.r, contact.color.g, contact.color.b, Mathf.Min(1f, contact.color.a + 0.25f));
+                if (_localRadar)
+                {
+                    _names[i].alignment = TextAnchor.MiddleCenter;
+                    _names[i].color = Color.white;
+                    _names[i].gameObject.SetActive(PlaceLocalLabel(_names[i], _labelLinks[i], p, s, contact.color));
+                }
+                else
+                {
+                    // El nombre va a la derecha del punto, o a la izquierda si está cerca del borde derecho.
+                    bool left = p.x > RadarR * 0.45f;
+                    _names[i].rectTransform.sizeDelta = new Vector2(100f, 16f);
+                    _names[i].alignment = left ? TextAnchor.MiddleRight : TextAnchor.MiddleLeft;
+                    _names[i].rectTransform.anchoredPosition = p + new Vector2(left ? -(s * 0.5f + 4f) - 50f : (s * 0.5f + 4f) + 50f, 0f);
+                    _names[i].color = new Color(contact.color.r, contact.color.g, contact.color.b, Mathf.Min(1f, contact.color.a + 0.25f));
+                    float width = _names[i].preferredWidth + 4f;
+                    Rect labelRect = new Rect(left ? p.x - s * 0.5f - 4f - width : p.x + s * 0.5f + 4f,
+                        p.y - 9f, width, 18f);
+                    bool overlaps = false;
+                    foreach (Rect occupied in _normalLabelRects)
+                        if (occupied.Overlaps(labelRect)) { overlaps = true; break; }
+                    if (overlaps) _names[i].gameObject.SetActive(false);
+                    else _normalLabelRects.Add(labelRect);
+                }
             }
             if (contact.isSun)
             {
@@ -509,6 +665,44 @@ public class CockpitHud : MonoBehaviour
     }
 
     /// <summary>
+    /// Places a readable local radar label beside its true marker, avoiding other labels, markers and the ship at the center.
+    /// </summary>
+    bool PlaceLocalLabel(Text label, Image link, Vector2 point, float markerSize, Color color)
+    {
+        float width = label.preferredWidth + 5f;
+        const float height = 22f;
+        label.rectTransform.sizeDelta = new Vector2(width, height);
+        for (int ring = 0; ring < 3; ring++)
+        {
+            for (int step = 0; step < 8; step++)
+            {
+                float angle = step * Mathf.PI / 4f + (point.x > 0f ? Mathf.PI : 0f);
+                Vector2 direction = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                float gap = markerSize * 0.5f + 6f + ring * 18f;
+                Vector2 center = point + new Vector2(direction.x * (width * 0.5f + gap), direction.y * (height * 0.5f + gap));
+                Rect bounds = new Rect(center - new Vector2(width, height) * 0.5f, new Vector2(width, height));
+                if (bounds.xMin < -RadarR - 12f || bounds.xMax > RadarR + 12f ||
+                    bounds.yMin < -RadarR || bounds.yMax > RadarR) continue;
+                bool free = true;
+                foreach (Rect occupied in _normalLabelRects)
+                    if (occupied.Overlaps(bounds)) { free = false; break; }
+                if (!free) continue;
+                _normalLabelRects.Add(bounds);
+                label.rectTransform.anchoredPosition = center;
+                Vector2 edge = new Vector2(Mathf.Clamp(point.x, bounds.xMin, bounds.xMax), Mathf.Clamp(point.y, bounds.yMin, bounds.yMax));
+                Vector2 segment = edge - point;
+                link.rectTransform.anchoredPosition = point + segment * 0.5f;
+                link.rectTransform.sizeDelta = new Vector2(segment.magnitude, 1.5f);
+                link.rectTransform.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(segment.y, segment.x) * Mathf.Rad2Deg);
+                link.color = color;
+                link.gameObject.SetActive(true);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
     /// Expands the pool of radar marker objects to fit the current contact count.
     /// </summary>
     void EnsurePool(int count)
@@ -517,8 +711,9 @@ public class CockpitHud : MonoBehaviour
         {
             _halos.Add(Img(_radarContent, "Halo", new Vector2(10f, 10f), Vector2.zero, Color.white, _dotSprite));
             _stalks.Add(Img(_radarContent, "Stalk", new Vector2(1.5f, 10f), Vector2.zero, Color.white));
+            _labelLinks.Add(Img(_radarContent, "Label connector", Vector2.one, Vector2.zero, Color.white));
             _dots.Add(Img(_radarContent, "Dot", new Vector2(8f, 8f), Vector2.zero, Color.white, _dotSprite));
-            _names.Add(Label(_radarContent, "Name", "", 11, FontStyle.Bold, Color.white, new Vector2(100f, 14f), Vector2.zero));
+            _names.Add(Label(_radarContent, "Name", "", 13, FontStyle.Bold, Color.white, new Vector2(100f, 16f), Vector2.zero));
         }
     }
 }

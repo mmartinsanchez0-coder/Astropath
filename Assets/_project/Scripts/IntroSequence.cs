@@ -13,13 +13,7 @@ public class IntroSequence : MonoBehaviour
     const string GameTitle = "ASTROPATH";
     const string Tagline = "E X P L O R A     ·     D E S C U B R E     ·     A T E R R I Z A";
 
-    static readonly string[] Lines =
-    {
-        "Desde siempre, la humanidad ha mirado al cielo.",
-        "Ocho planetas. Decenas de lunas.\nMundos de hielo, de fuego y océanos ocultos.",
-        "Ahora, el sistema solar está a tu alcance.",
-        "Tu nave te espera."
-    };
+    string[] _lines;
 
     const float LineTime = 3.1f, FadeTime = 0.7f;
     const float LetterSpacing = 144f, LetterDelay = 0.16f;
@@ -242,6 +236,17 @@ public class IntroSequence : MonoBehaviour
     /// </summary>
     public void Play(Action onFinished)
     {
+        _lines = new[]
+        {
+            Localization.Text("Desde siempre, la humanidad ha mirado al cielo.", "Humanity has always looked to the skies.", "Des de sempre, la humanitat ha mirat al cel."),
+            Localization.Text("Ocho planetas. Decenas de lunas.\nMundos de hielo, de fuego y océanos ocultos.",
+                "Eight planets. Dozens of moons.\nWorlds of ice, fire and hidden oceans.",
+                "Vuit planetes. Desenes de llunes.\nMons de gel, foc i oceans amagats."),
+            Localization.Text("Ahora, el sistema solar está a tu alcance.", "Now the solar system is within your reach.", "Ara, el sistema solar és al teu abast."),
+            Localization.Text("Tu nave te espera.", "Your ship awaits.", "La teva nau t'espera.")
+        };
+        _tagline.text = Localization.Text(Tagline, "E X P L O R E     ·     D I S C O V E R     ·     L A N D",
+            "E X P L O R A     ·     D E S C O B R E I X     ·     A T E R R A");
         _onFinished = onFinished;
         _startTime = Time.unscaledTime;
         _playing = true;
@@ -298,7 +303,7 @@ public class IntroSequence : MonoBehaviour
         }
 
         float t = Time.unscaledTime - _startTime;
-        float linesEnd = Lines.Length * LineTime;
+        float linesEnd = _lines.Length * LineTime;
 
         // Estrellas
         for (int i = 0; i < _stars.Length; i++)
@@ -310,10 +315,10 @@ public class IntroSequence : MonoBehaviour
         // Frases de presentación sencillas, sin el desplazamiento en perspectiva.
         if (t < linesEnd)
         {
-            int index = Mathf.Min((int)(t / LineTime), Lines.Length - 1);
+            int index = Mathf.Min((int)(t / LineTime), _lines.Length - 1);
             float local = t - index * LineTime;
             float alpha = Mathf.Min(Ramp(local, 0f, FadeTime), 1f - Ramp(local, LineTime - FadeTime, FadeTime));
-            _line.text = Lines[index];
+            _line.text = _lines[index];
             _line.color = new Color(0.9f, 0.96f, 1f, alpha);
             _line.rectTransform.anchoredPosition = new Vector2(0f, Mathf.Lerp(-14f, 6f, local / LineTime));
         }

@@ -12,6 +12,7 @@ public sealed class MobileExitMenu : MonoBehaviour
     SolarSystemManager _system;
     RectTransform _safeArea, _close, _resume, _abandon, _quit;
     GameObject _dialog;
+    Text _pauseTitle;
     Texture2D _circle;
 
     public static bool BlocksInput => _instance != null &&
@@ -48,7 +49,7 @@ public sealed class MobileExitMenu : MonoBehaviour
         AddBackground(panel, new Color(0.025f, 0.065f, 0.12f, 0.98f));
         RectTransform title = MakeRect("Título", panel, Vector2.one * 0.5f, new Vector2(500f, 70f));
         title.anchoredPosition = new Vector2(0f, 150f);
-        MakeLabel(title, "Partida en pausa", 40);
+        _pauseTitle = MakeLabel(title, "Partida en pausa", 40);
         _resume = MakeButton(panel, "Continuar", 56f);
         _abandon = MakeButton(panel, "Abandonar partida", -38f);
         _quit = MakeButton(panel, "Salir del juego", -132f);
@@ -112,6 +113,10 @@ public sealed class MobileExitMenu : MonoBehaviour
         _dialog.SetActive(open);
         if (open)
         {
+            _pauseTitle.text = Localization.Text("Partida en pausa", "Game paused", "Partida en pausa");
+            _resume.GetComponentInChildren<Text>().text = Localization.Text("Continuar", "Resume", "Continuar");
+            _abandon.GetComponentInChildren<Text>(true).text = Localization.Text("Abandonar partida", "Abandon mission", "Abandonar partida");
+            _quit.GetComponentInChildren<Text>().text = Localization.Text("Salir del juego", "Exit game", "Sortir del joc");
             _abandon.gameObject.SetActive(_system.CanAbandonMobileMission);
             _previousTimeScale = Time.timeScale;
             Time.timeScale = 0f;
@@ -150,7 +155,7 @@ public sealed class MobileExitMenu : MonoBehaviour
     /// <summary>
     /// Adds centered text that fills its parent rectangle.
     /// </summary>
-    static void MakeLabel(RectTransform parent, string label, int size)
+    static Text MakeLabel(RectTransform parent, string label, int size)
     {
         RectTransform rect = MakeRect("Etiqueta", parent, Vector2.zero, Vector2.zero);
         rect.anchorMax = Vector2.one;
@@ -161,6 +166,7 @@ public sealed class MobileExitMenu : MonoBehaviour
         text.color = Color.white;
         text.text = label;
         text.raycastTarget = false;
+        return text;
     }
 
     /// <summary>

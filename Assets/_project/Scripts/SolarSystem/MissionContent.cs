@@ -26,7 +26,9 @@ public static class MissionContent
     };
 
     static readonly HashSet<string> MainMoons = new HashSet<string>
-        { "Moon", "Io", "Europa", "Ganymede", "Callisto", "Titan", "Triton" };
+        { "Moon", "Io", "Europa", "Ganymede", "Callisto", "Titan", "Triton",
+          "Phobos", "Deimos", "Mimas", "Tethys", "Miranda", "Ariel", "Umbriel",
+          "Titania", "Oberon", "Proteus" };
 
     /// <summary>
     /// Returns the minimum mission level for the specified body.
@@ -46,7 +48,8 @@ public static class MissionContent
     public static string GetShortName(string id)
     {
         string n = GetName(id);
-        return n.StartsWith("la ") ? n.Substring(3) : n;
+        if (n.StartsWith("the ")) return n.Substring(4);
+        return n.StartsWith("la ") || n.StartsWith("el ") ? n.Substring(3) : n;
     }
 
     /// <summary>
@@ -54,6 +57,9 @@ public static class MissionContent
     /// </summary>
     public static string GetName(string id)
     {
+        if (LocalizedMissionContent.TryGet(id, out var translated) &&
+            Localization.Current != Localization.Language.Spanish)
+            return Localization.Current == Localization.Language.English ? translated.EnglishName : translated.CatalanName;
         Entry e; return Entries.TryGetValue(id, out e) ? e.Name : id;
     }
 
@@ -62,7 +68,14 @@ public static class MissionContent
     /// </summary>
     public static string GetKindPhrase(string id)
     {
-        Entry e; return Entries.TryGetValue(id, out e) ? e.Kind : "el cuerpo";
+        if (!Entries.TryGetValue(id, out Entry e)) return Localization.Text("el cuerpo", "the body", "el cos");
+        switch (e.Kind)
+        {
+            case "el planeta": return Localization.Text(e.Kind, "the planet", "el planeta");
+            case "el satélite": return Localization.Text(e.Kind, "the moon", "el satèl·lit");
+            case "el planeta enano": return Localization.Text(e.Kind, "the dwarf planet", "el planeta nan");
+            default: return e.Kind;
+        }
     }
 
     /// <summary>
@@ -90,8 +103,12 @@ public static class MissionContent
     public static string[] PickHints(string id, int count)
     {
         Entry e;
-        if (!Entries.TryGetValue(id, out e) || e.Hints == null) return new string[0];
-        List<string> pool = new List<string>(e.Hints);
+        if (!Entries.TryGetValue(id, out e) || e.Hints == null || e.Hints.Length == 0) return new string[0];
+        string[] available = e.Hints;
+        if (Localization.Current != Localization.Language.Spanish &&
+            LocalizedMissionContent.TryGet(id, out var translated))
+            available = Localization.Current == Localization.Language.English ? translated.English : translated.Catalan;
+        List<string> pool = new List<string>(available);
         List<string> picked = new List<string>();
         while (picked.Count < count && pool.Count > 0)
         {
@@ -109,8 +126,30 @@ public static class MissionContent
     {
         Entry e;
         if (!Entries.TryGetValue(id, out e) || e.Facts == null || e.Facts.Length == 0)
-            return "Has completado el viaje hasta tu destino.";
+            return Localization.Text("Has completado el viaje hasta tu destino.", "You have reached your destination.",
+                "Has completat el viatge fins a la teva destinació.");
+        if (Localization.Current != Localization.Language.Spanish &&
+            LocalizedMissionContent.TryGet(id, out var translated))
+        {
+            string[] facts = Localization.Current == Localization.Language.English ? translated.English : translated.Catalan;
+            string name = GetName(id);
+            return char.ToUpperInvariant(name[0]) + name.Substring(1) + " " + facts[Rng.Next(facts.Length)] + ".";
+        }
         return e.Facts[Rng.Next(e.Facts.Length)];
+    }
+
+    /// <summary>Returns all educational facts for a discovered body in the selected language.</summary>
+    public static string[] GetAlbumFacts(string id)
+    {
+        if (!Entries.TryGetValue(id, out Entry entry) || entry.Facts == null) return new string[0];
+        if (Localization.Current == Localization.Language.Spanish || !LocalizedMissionContent.TryGet(id, out var translated))
+            return (string[])entry.Facts.Clone();
+        string[] source = Localization.Current == Localization.Language.English ? translated.English : translated.Catalan;
+        string[] facts = new string[source.Length];
+        string name = GetName(id);
+        name = char.ToUpperInvariant(name[0]) + name.Substring(1);
+        for (int i = 0; i < source.Length; i++) facts[i] = name + " " + source[i] + ".";
+        return facts;
     }
 
     /// <summary>
@@ -118,7 +157,16 @@ public static class MissionContent
     /// </summary>
     public static string RandomSunFact()
     {
-        return SunFacts[Rng.Next(SunFacts.Length)];
+        int index = Rng.Next(SunFacts.Length);
+        switch (index)
+        {
+            case 0: return Localization.Text(SunFacts[index], "The Sun contains 99.86% of the solar system's mass.",
+                "El Sol conté el 99,86 % de la massa del sistema solar.");
+            case 1: return Localization.Text(SunFacts[index], "Sunlight takes about eight minutes and twenty seconds to reach Earth.",
+                "La llum solar triga uns vuit minuts i vint segons a arribar a la Terra.");
+            default: return Localization.Text(SunFacts[index], "The Sun's core exceeds fifteen million degrees.",
+                "El nucli del Sol supera els quinze milions de graus.");
+        }
     }
 
     /// <summary>
@@ -605,5 +653,389 @@ public static class MissionContent
                 "Su temperatura ronda los -240 °C.",
                 "Fue reconocido como planeta enano en 2008.",
                 "Su día dura unas 22,8 horas." });
+
+        Add("Phobos", "Fobos", S,
+            new[] {
+                "es la luna más grande de Marte",
+                "orbita más cerca de Marte que Deimos",
+                "fue descubierto por Asaph Hall en agosto de 1877, después de su compañero",
+                "tiene un cráter llamado Stickney",
+                "da una vuelta a Marte en menos de ocho horas",
+                "se acerca lentamente a Marte",
+                "tiene surcos largos en su superficie irregular",
+                "mide unos 22 km de diámetro medio",
+                "recibe su nombre del miedo en la mitología griega",
+                "puede aparecer por el oeste desde Marte" },
+            new[] {
+                "Su cráter Stickney mide unos 9 km y ocupa gran parte del cuerpo.",
+                "Su diámetro medio ronda los 22 km.",
+                "Completa una órbita en unas 7 horas y 39 minutos.",
+                "Su distancia media al centro marciano es de unos 9.375 km.",
+                "Asaph Hall lo descubrió en 1877.",
+                "Su nombre alude al miedo, compañero de Ares en la mitología.",
+                "Muestra casi siempre la misma cara a Marte.",
+                "Las mareas hacen que su órbita se acerque lentamente al planeta.",
+                "Podría romperse en el futuro y formar un anillo alrededor de Marte.",
+                "Su origen todavía se investiga." });
+
+        Add("Deimos", "Deimos", S,
+            new[] {
+                "es la luna menor de Marte",
+                "orbita más lejos de Marte que Fobos",
+                "fue la primera de las dos lunas marcianas descubiertas por Asaph Hall",
+                "tiene un diámetro medio de unos 12 km",
+                "tarda poco más de treinta horas en orbitar Marte",
+                "posee una superficie más suave que Fobos",
+                "tiene cráteres bautizados Swift y Voltaire",
+                "recibe el nombre de la personificación griega del terror",
+                "se encuentra a unos 23.457 km del centro marciano",
+                "es el satélite exterior del planeta rojo" },
+            new[] {
+                "Asaph Hall lo descubrió en agosto de 1877.",
+                "Su diámetro medio es de unos 12 km.",
+                "Completa una vuelta en 1,26 días terrestres.",
+                "Está a unos 23.457 km del centro de Marte.",
+                "Su polvo superficial rellena parcialmente muchos cráteres.",
+                "Swift y Voltaire dan nombre a dos cráteres por sus escritos sobre lunas marcianas.",
+                "El cráter mayor tiene unos 2,3 km.",
+                "Su gravedad superficial es extremadamente baja.",
+                "La luna presenta casi siempre la misma cara a Marte.",
+                "Es uno de los dos objetos naturales que orbitan el planeta rojo." });
+
+        Add("Metis", "Metis", S,
+            new[] {
+                "tiene la órbita más interna de las lunas de Júpiter",
+                "completa una vuelta en unas siete horas",
+                "mide alrededor de 43 km de diámetro medio",
+                "orbita a unos 128.000 km del centro de Júpiter",
+                "contribuye al polvo del anillo principal joviano junto a Adrastea",
+                "es mayor que su vecina Adrastea",
+                "fue identificado en imágenes de Voyager 1 en 1979",
+                "lleva el nombre de la primera esposa de Zeus",
+                "se mueve alrededor de Júpiter más rápido de lo que gira el planeta",
+                "es el satélite joviano regular que tarda menos en completar su órbita" },
+            new[] {
+                "Su órbita está a unos 128.000 km del centro de Júpiter.",
+                "Su periodo orbital es de unas 7,1 horas.",
+                "El diámetro medio estimado es de 43 km.",
+                "Se identificó en fotografías tomadas por Voyager 1.",
+                "Su designación romana es Júpiter XVI.",
+                "Su material contribuye al anillo principal del planeta.",
+                "La luna tiene una forma irregular.",
+                "Su vecina Adrastea recorre una órbita ligeramente más externa.",
+                "Su nombre procede de la mitología griega.",
+                "El satélite gira alrededor de Júpiter en menos tiempo que el día joviano." });
+
+        Add("Adrastea", "Adrastea", S,
+            new[] {
+                "es la menor de las cuatro lunas internas de Júpiter",
+                "orbita inmediatamente más allá de Metis",
+                "mide unos 16 km de diámetro medio",
+                "se sitúa en el borde exterior del anillo principal de Júpiter",
+                "tarda unas 7,16 horas en completar su órbita",
+                "fue descubierta mediante imágenes de Voyager 2 en 1979",
+                "recibe el nombre de una ninfa vinculada a la infancia de Zeus",
+                "está a unos 129.000 km del centro joviano",
+                "es la segunda luna más cercana al centro de Júpiter",
+                "tiene la designación Júpiter XV" },
+            new[] {
+                "Su diámetro medio estimado es de unos 16 km.",
+                "Se descubrió en 1979 con Voyager 2.",
+                "La órbita tiene un periodo de aproximadamente 7,16 horas.",
+                "Se encuentra a unos 129.000 km del centro joviano.",
+                "Su polvo ayuda a mantener el anillo principal de Júpiter.",
+                "Es menor que Metis, Amaltea y Tebe.",
+                "La gravedad de este cuerpo irregular es muy pequeña.",
+                "La designación Júpiter XV corresponde a esta luna.",
+                "Su nombre recuerda a una figura que cuidó de Zeus.",
+                "Completa la vuelta al planeta en menos de un día joviano." });
+
+        Add("Amalthea", "Amaltea", S,
+            new[] {
+                "es la mayor de las cuatro lunas internas de Júpiter",
+                "fue descubierta por Edward Emerson Barnard en 1892",
+                "es una luna joviana de color rojizo",
+                "tiene un diámetro medio de unos 167 km",
+                "orbita a unos 181.400 km del centro de Júpiter",
+                "completa una órbita en unas doce horas",
+                "da nombre a uno de los anillos difusos de Júpiter",
+                "lleva el nombre de la nodriza de Zeus",
+                "tiene una densidad cercana a la del agua",
+                "fue la quinta luna de Júpiter descubierta" },
+            new[] {
+                "Barnard descubrió esta luna con un telescopio terrestre en 1892.",
+                "Mide unos 167 km de diámetro medio.",
+                "Sus dimensiones son desiguales y su forma alargada.",
+                "Completa una órbita aproximadamente cada doce horas.",
+                "El polvo expulsado de su superficie alimenta un anillo difuso.",
+                "Su color rojizo podría estar relacionado con materiales procedentes de Ío.",
+                "Su densidad media es cercana a 1 gramo por centímetro cúbico.",
+                "La órbita mide alrededor de 181.400 km desde el centro joviano.",
+                "Galileo pasó cerca de Amaltea en 2002.",
+                "En la tradición mítica Amaltea alimentó al pequeño Zeus." });
+
+        Add("Thebe", "Tebe", S,
+            new[] {
+                "es la más externa de las cuatro lunas interiores de Júpiter",
+                "mide unos 99 km de diámetro medio",
+                "orbita entre Amaltea e Ío",
+                "se encuentra a unos 221.900 km del centro joviano",
+                "tarda unas dieciséis horas en orbitar Júpiter",
+                "fue identificada a partir de imágenes de Voyager 1 en 1979",
+                "da nombre al anillo difuso joviano más externo de los dos asociados a Amaltea y Tebe",
+                "presenta el cráter Zethus",
+                "tiene la designación Júpiter XIV",
+                "es la segunda luna de mayor tamaño entre las cuatro internas de Júpiter" },
+            new[] {
+                "Su diámetro medio es de aproximadamente 99 km.",
+                "Su periodo orbital ronda las 16,2 horas.",
+                "Está a unos 221.900 km del centro joviano.",
+                "Su forma es irregular.",
+                "El cráter Zethus es uno de sus rasgos destacados.",
+                "Los impactos liberan polvo que contribuye al anillo asociado a Tebe.",
+                "Se descubrió gracias a imágenes de Voyager 1.",
+                "Júpiter XIV es su designación romana.",
+                "Su órbita está por dentro de la de Ío.",
+                "Es menor que Amaltea, pero supera a Metis y Adrastea en tamaño." });
+
+        Add("Mimas", "Mimas", S,
+            new[] {
+                "tiene un enorme cráter llamado Herschel",
+                "recuerda a una estación espacial esférica de la ciencia ficción",
+                "es una luna helada de Saturno de unos 396 km",
+                "fue descubierto por William Herschel en 1789",
+                "orbita Saturno en menos de un día terrestre",
+                "influye mediante resonancia en la división de Cassini",
+                "orbita más cerca de Saturno que Encélado",
+                "tiene un cráter de alrededor de 130 km de ancho",
+                "se encuentra a unos 186.000 km del centro de Saturno",
+                "recibe el nombre de un gigante de la mitología griega" },
+            new[] {
+                "Herschel es un cráter de unos 130 km de diámetro.",
+                "El cuerpo mide cerca de 396 km de diámetro.",
+                "William Herschel lo observó en 1789.",
+                "Su órbita dura unas 22,6 horas.",
+                "Su distancia media al centro de Saturno es de 186.000 km.",
+                "La resonancia orbital con partículas del anillo influye en la división de Cassini.",
+                "Su densidad sugiere una composición rica en hielo.",
+                "El cráter Herschel le da una apariencia muy característica.",
+                "Los estudios del movimiento de Mimas sugieren un océano interno joven.",
+                "Mantiene aproximadamente la misma cara orientada hacia Saturno." });
+
+        Add("Tethys", "Tetis", S,
+            new[] {
+                "tiene un inmenso cráter llamado Odiseo",
+                "tiene un cañón llamado Ithaca Chasma",
+                "orbita Saturno a unos 295.000 km de su centro",
+                "mide unos 1.062 km de diámetro",
+                "fue descubierta por Giovanni Domenico Cassini en 1684",
+                "completa una vuelta a Saturno en menos de dos días terrestres",
+                "tiene dos pequeños compañeros orbitales llamados Telesto y Calipso",
+                "está compuesta principalmente por hielo de agua",
+                "recibe el nombre de la esposa mitológica de Océano",
+                "orbita entre Encélado y Dione" },
+            new[] {
+                "Odiseo mide alrededor de 400 km de ancho.",
+                "Ithaca Chasma se extiende por gran parte de su superficie.",
+                "Su diámetro medio ronda los 1.062 km.",
+                "Cassini descubrió Tetis en 1684.",
+                "Su año dura aproximadamente 1,89 días terrestres.",
+                "Su órbita se sitúa a unos 295.000 km del centro de Saturno.",
+                "Su baja densidad es compatible con abundante hielo.",
+                "Telesto y Calipso comparten su región orbital en puntos troyanos.",
+                "Su nombre procede de una titánide de la mitología griega.",
+                "Su superficie es muy reflectante." });
+
+        Add("Miranda", "Miranda", S,
+            new[] {
+                "es la menor de las cinco grandes lunas de Urano",
+                "es la más interna de las cinco grandes lunas de Urano",
+                "fue descubierta por Gerard Kuiper en 1948",
+                "posee el impresionante acantilado Verona Rupes",
+                "tiene tres regiones geológicas conocidas como coronas",
+                "mide unos 472 km de diámetro",
+                "completa una órbita en cerca de 1,4 días",
+                "lleva el nombre de la hija de Próspero en una obra de Shakespeare",
+                "fue fotografiada de cerca por Voyager 2 en 1986",
+                "orbita a unos 129.846 km del centro de Urano" },
+            new[] {
+                "Gerard Kuiper la descubrió en 1948.",
+                "Su diámetro medio es de unos 472 km.",
+                "Verona Rupes es un enorme escarpe.",
+                "Voyager 2 obtuvo imágenes cercanas en 1986.",
+                "Su terreno presenta regiones de edades y texturas muy diferentes.",
+                "Su periodo orbital ronda los 1,41 días terrestres.",
+                "Las coronas son grandes conjuntos de crestas y valles.",
+                "Se cree que contiene hielo de agua y roca.",
+                "Su nombre viene de La tempestad, de Shakespeare.",
+                "Se encuentra a unos 129.846 km del centro de Urano." });
+
+        Add("Ariel", "Ariel", S,
+            new[] {
+                "es la más brillante de las grandes lunas de Urano",
+                "fue descubierta por William Lassell en 1851 junto a Umbriel",
+                "orbita entre Miranda y Umbriel",
+                "mide unos 1.158 km de diámetro",
+                "tarda unos dos días y medio en dar una vuelta a Urano",
+                "tiene una superficie surcada por valles interconectados",
+                "recibe el nombre de un espíritu literario asociado a La tempestad",
+                "orbita a unos 190.929 km del centro de Urano",
+                "tiene menos grandes cráteres que Umbriel",
+                "es ligeramente menor que Umbriel pero bastante más reflectante" },
+            new[] {
+                "William Lassell observó Ariel en 1851.",
+                "Su diámetro es de unos 1.158 km.",
+                "Su periodo orbital es de 2,52 días.",
+                "Tiene valles y llanuras que indican una historia geológica compleja.",
+                "Su superficie refleja más luz que las otras grandes lunas de Urano.",
+                "La sonda Voyager 2 fotografió parte de su superficie en 1986.",
+                "Su densidad sugiere una mezcla de roca y hielo.",
+                "El nombre también aparece en La tempestad de Shakespeare.",
+                "Orbita a unos 191.000 km del centro de Urano.",
+                "Las regiones menos craterizadas podrían ser geológicamente más jóvenes." });
+
+        Add("Umbriel", "Umbriel", S,
+            new[] {
+                "es la más oscura de las cinco grandes lunas de Urano",
+                "tiene un cráter con un anillo brillante llamado Wunda",
+                "fue descubierta en 1851 por William Lassell junto a Ariel",
+                "orbita entre Ariel y Titania",
+                "mide unos 1.169 km de diámetro",
+                "tarda algo más de cuatro días en completar su órbita",
+                "se encuentra a unos 266.000 km del centro de Urano",
+                "está muy cubierta de cráteres antiguos",
+                "lleva el nombre de un personaje de Alexander Pope",
+                "es ligeramente mayor que Ariel pero mucho menos brillante" },
+            new[] {
+                "Wunda destaca por su depósito circular de material brillante.",
+                "Su diámetro medio ronda los 1.169 km.",
+                "Lassell lo descubrió en 1851.",
+                "Completa su órbita en 4,14 días.",
+                "Se sitúa a unos 266.000 km del centro de Urano.",
+                "El nombre proviene del poema El rizo robado, de Alexander Pope.",
+                "Su relieve conserva numerosos cráteres de impacto.",
+                "Es la más oscura de las cinco grandes lunas uranianas.",
+                "Probablemente contiene roca y hielo de agua.",
+                "Voyager 2 la observó en 1986." });
+
+        Add("Titania", "Titania", S,
+            new[] {
+                "es la luna más grande de Urano",
+                "fue descubierta por William Herschel en 1787 junto a Oberón",
+                "mide unos 1.578 km de diámetro",
+                "lleva el nombre de la reina de las hadas de Shakespeare",
+                "posee el gran sistema de cañones Messina Chasmata",
+                "tarda cerca de 8,7 días en orbitar Urano",
+                "se encuentra a unos 436.298 km del centro de Urano",
+                "orbita por fuera de Umbriel y por dentro de Oberón",
+                "es mayor que Oberón pero orbita más cerca del planeta",
+                "muestra largas fracturas que recorren su superficie helada" },
+            new[] {
+                "Es la mayor de las lunas de Urano, con unos 1.578 km de diámetro.",
+                "Herschel descubrió Titania en 1787.",
+                "Su órbita dura cerca de 8,71 días.",
+                "Se encuentra a unos 436.300 km del centro de Urano.",
+                "Las extensas fracturas indican cambios de volumen en el pasado.",
+                "Su nombre recuerda a la reina de las hadas de El sueño de una noche de verano.",
+                "Combina hielo y material rocoso.",
+                "Voyager 2 obtuvo imágenes de su superficie en 1986.",
+                "Messina Chasmata es uno de sus grandes sistemas de fracturas.",
+                "Tiene un diámetro similar al de Rea, aunque Titania es ligeramente mayor." });
+
+        Add("Oberon", "Oberón", S,
+            new[] {
+                "es la más exterior de las cinco grandes lunas de Urano",
+                "es la segunda luna de mayor tamaño de Urano",
+                "fue descubierta por William Herschel en 1787 junto a Titania",
+                "mide unos 1.523 km de diámetro",
+                "tarda unos 13,5 días en orbitar Urano",
+                "tiene cráteres con nombres como Hamlet y Macbeth",
+                "lleva el nombre del rey de las hadas en Shakespeare",
+                "presenta material oscuro en algunos fondos de cráteres",
+                "orbita a unos 583.500 km del centro de Urano",
+                "es menor que Titania y está más alejada del planeta" },
+            new[] {
+                "Herschel descubrió Oberón en 1787.",
+                "El diámetro medio es de unos 1.523 km.",
+                "Es la segunda luna más grande de Urano.",
+                "Se encuentra a unos 583.500 km del centro del planeta.",
+                "Su periodo orbital ronda los 13,46 días.",
+                "Su nombre procede de El sueño de una noche de verano.",
+                "Se aprecian terrenos antiguos y muy craterizados.",
+                "Voyager 2 fotografió su superficie en 1986.",
+                "Uno de sus cráteres lleva el nombre de Hamlet.",
+                "Los depósitos oscuros de algunos impactos son un rasgo característico." });
+
+        Add("Proteus", "Proteo", S,
+            new[] {
+                "es la segunda luna de mayor tamaño de Neptuno, tras Tritón",
+                "fue descubierta en 1989 gracias a Voyager 2",
+                "es una luna oscura e irregular de unos 416 km",
+                "se encuentra a unos 117.700 km del centro de Neptuno",
+                "completa una órbita en aproximadamente 27 horas",
+                "posee un gran cráter llamado Pharos",
+                "recibe el nombre de una divinidad marina capaz de cambiar de forma",
+                "orbita más cerca de Neptuno que Tritón",
+                "es mayor que Nereida",
+                "tiene la designación Neptuno VIII" },
+            new[] {
+                "Voyager 2 descubrió Proteo en 1989.",
+                "Su diámetro medio ronda los 416 km.",
+                "Su forma no es completamente esférica pese a su tamaño.",
+                "Completa una vuelta en unos 1,12 días terrestres.",
+                "Su órbita se sitúa a 117.700 km del centro de Neptuno.",
+                "Pharos es una de sus mayores estructuras de impacto.",
+                "Refleja poca luz, lo que dificultó su descubrimiento desde la Tierra.",
+                "El nombre corresponde a una figura marina de la mitología griega.",
+                "Es la mayor luna interior de Neptuno.",
+                "Es la segunda luna más grande de Neptuno después de Tritón." });
+
+        Add("Dysnomia", "Disnomia", S,
+            new[] {
+                "es la única luna conocida de Eris",
+                "fue descubierta en 2005 junto al estudio del planeta enano Eris",
+                "tarda unos 15,8 días en orbitar Eris",
+                "tiene un diámetro estimado cercano a 700 km",
+                "es mucho menos brillante que su planeta enano",
+                "lleva el nombre de una hija mitológica de Eris vinculada a la ilegalidad",
+                "permitió estimar la masa de Eris",
+                "se encuentra a unos 37.350 km del centro de Eris",
+                "fue observada desde el observatorio Keck",
+                "es la luna de un planeta enano más masivo que Plutón" },
+            new[] {
+                "Se descubrió mediante observaciones de Keck en 2005.",
+                "Su diámetro se estima en unos 700 km, con incertidumbre considerable.",
+                "Su periodo orbital es de aproximadamente 15,79 días.",
+                "Su separación media de Eris ronda los 37.350 km.",
+                "La órbita permitió determinar la masa de Eris.",
+                "Su superficie resulta mucho menos reflectante que la de Eris.",
+                "El nombre Disnomia alude al desorden legal en la mitología griega.",
+                "El telescopio Hubble ha contribuido a estudiar su órbita.",
+                "La rotación de Eris parece estar sincronizada con el periodo orbital de Disnomia.",
+                "Las observaciones milimétricas de ALMA han permitido estudiar su tamaño." });
+
+        Add("Pluto", "Plutón", D,
+            new[] {
+                "fue descubierto por Clyde Tombaugh en 1930",
+                "fue reclasificado como planeta enano en 2006",
+                "posee una región brillante con forma de corazón",
+                "tiene una gran luna llamada Caronte",
+                "fue sobrevolado por New Horizons en julio de 2015",
+                "tarda aproximadamente 248 años en completar una órbita solar",
+                "tiene cinco satélites conocidos, entre ellos Nix e Hidra",
+                "posee una tenue atmósfera de nitrógeno",
+                "lleva el nombre del dios romano del inframundo",
+                "tiene una gran llanura de hielo de nitrógeno llamada Sputnik Planitia" },
+            new[] {
+                "Clyde Tombaugh descubrió Plutón en 1930.",
+                "En 2006 la UAI lo reclasificó como planeta enano.",
+                "New Horizons lo visitó el 14 de julio de 2015.",
+                "Su diámetro es de aproximadamente 2.377 km.",
+                "Un año plutoniano dura cerca de 248 años terrestres.",
+                "Su luna Caronte mide aproximadamente la mitad de su diámetro.",
+                "Sputnik Planitia alberga una inmensa llanura de hielos volátiles.",
+                "Su atmósfera tenue está dominada por nitrógeno.",
+                "Su órbita está inclinada unos 17 grados respecto a la eclíptica.",
+                "Caronte, Estigia, Nix, Cerbero e Hidra son sus cinco lunas conocidas." });
     }
 }

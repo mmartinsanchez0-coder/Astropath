@@ -1,6 +1,6 @@
 # Astropath
 
-Juego de exploración del sistema solar para PC y Android. En Android, inclina el móvil para girar y arrastra hacia arriba o hacia abajo sobre la consola de la cabina para acelerar o frenar.
+Juego de exploración del sistema solar para PC y Android. En Android, arrastra el dedo a izquierda o derecha para girar y hacia arriba o abajo para acelerar o frenar.
 
 ## Abrir el proyecto
 
@@ -14,3 +14,19 @@ La fuente ornamental Transcorner es opcional. Si dispones del archivo, colócalo
 ## Créditos gráficos
 
 Mapas planetarios de [Solar System Scope](https://www.solarsystemscope.com/textures/), bajo [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Astropath los utiliza como texturas de sus planetas y satélites, con ajustes de importación de Unity.
+
+Parte de las texturas planetarias y de satélites procede de [DeviantArt](https://www.deviantart.com/). La autoría y licencia dependen de cada recurso.
+
+## Créditos musicales
+
+- [Call To Adventure](https://www.scottbuckley.com.au/library/call-to-adventure/), de Scott Buckley, bajo [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Música de presentación y exploración.
+
+## Fuentes astronómicas
+
+- [NASA/JPL, parámetros físicos de satélites](https://ssd.jpl.nasa.gov/sats/phys_par/) y [elementos orbitales medios](https://ssd.jpl.nasa.gov/sats/elem/).
+- [NASA Science, el sistema solar](https://science.nasa.gov/solar-system/) y [NASA NSSDC, datos de Plutón](https://nssdc.gsfc.nasa.gov/planetary/factsheet/plutofact.html).
+- Disnomia: [Brown y Butler (2018), estimación del diámetro](https://arxiv.org/abs/1801.07221) y [Holler et al. (2021), órbita](https://arxiv.org/abs/2009.13733).
+
+Las órbitas de los satélites están simplificadas para el juego y las fases iniciales son aproximadas.
+
+Las formas de los pequeños satélites se aproximan mediante sus tres dimensiones físicas publicadas por NASA/NSSDC ([Marte](https://nssdc.gsfc.nasa.gov/planetary/factsheet/marsfact.html), [Júpiter](https://nssdc.gsfc.nasa.gov/planetary/factsheet/joviansatfact.html), [Saturno](https://nssdc.gsfc.nasa.gov/planetary/factsheet/saturniansatfact.html), [Neptuno](https://nssdc.gsfc.nasa.gov/planetary/factsheet/neptuniansatfact.html)). El relieve irregular es procedural y aproximado. Las dimensiones de Haumea siguen el modelo de la ocultación estelar de [Ortiz et al. (2017)](https://www.nature.com/articles/nature24051).

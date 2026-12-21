@@ -12,15 +12,15 @@ public class GameManager : MonoBehaviour
     }
     // Start is called once before the first execution of Update after the MonoBehaviour is created
     /// <summary>
-    /// Keeps the Android screen awake and confines and hides the cursor when the scene starts.
+    /// Keeps the Android screen awake and shows the cursor when the scene starts.
     /// </summary>
     void Start()
     {
         if (Application.platform == RuntimePlatform.Android)
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
 
-        Cursor.lockState = CursorLockMode.Confined;
-        Cursor.visible = false;
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
     }
 
     // Update is called once per frame

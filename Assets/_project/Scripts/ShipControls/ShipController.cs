@@ -6,7 +6,7 @@ public class ShipController : MonoBehaviour
 {
     [SerializeField] ShipMovementInput _movementInput;
     [Header("Ship movement values")]
-    [SerializeField, Min(0f)] float _thrustForce = 10000f;
+    [SerializeField, Min(0f)] float _thrustForce = 20000f;
     [Header("Turning")]
     [SerializeField, Min(0f)] float _mouseDegreesPerInput = 4f;
     [SerializeField, Min(0f)] float _rollTurnRate = 1f;
@@ -19,9 +19,9 @@ public class ShipController : MonoBehaviour
     [SerializeField, Range(-20f, 30f)] float _cockpitPitchDegrees = 8f;
 
     [Header("Forward speed")]
-    [SerializeField, Min(0f)] float _brakeForce = 10000f;
-    [SerializeField, Min(0f)] float _maxForwardSpeed = 100000f;
-    [SerializeField, Min(0f)] float _maxReverseSpeed = 100000f;
+    [SerializeField, Min(0f)] float _brakeForce = 20000f;
+    [SerializeField, Min(0f)] float _maxForwardSpeed = 200000f;
+    [SerializeField, Min(0f)] float _maxReverseSpeed = 200000f;
 
     Rigidbody _rigidbody;
     EngineAccelerationVfx _engineVfx;
@@ -87,7 +87,9 @@ public class ShipController : MonoBehaviour
         SolarSystemManager solarSystem = SolarSystemManager.Instance;
         if (solarSystem != null)
         {
-            float limit = solarSystem.GetAsteroidSpeedLimit(transform.position, dt);
+            float limit = Mathf.Min(solarSystem.GetAsteroidSpeedLimit(transform.position, dt),
+                solarSystem.GetSatelliteSpeedLimit(transform.position, dt));
+            limit = Mathf.Min(limit, solarSystem.GetSunSpeedLimit(transform.position));
             _currentSpeed = Mathf.Clamp(_currentSpeed, -limit, limit);
         }
 

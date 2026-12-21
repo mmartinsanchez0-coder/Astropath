@@ -11,8 +11,10 @@ public static class SolarSystemData
     // =====================  ESCALAS (puedes cambiarlas)  =====================
     // 1 km real  = KmToUnits unidades de Unity  (tamaño de los cuerpos y órbitas de las lunas)
     // 1 UA real  = AuToUnits unidades de Unity  (distancia de los planetas al Sol)
-    public const double KmToUnits = 0.2;
-    public const double AuToUnits = 1000000.0;
+    public const double KmToUnits = 0.4;
+    public const double AuToUnits = 2000000.0;
+    public const float PlanetDisplayScale = 2f;
+    public const double MoonOrbitScale = 2.0;
 
     public const double SunDiameterKm = 1392700.0;
     const double Deg2Rad = Math.PI / 180.0;
@@ -66,6 +68,8 @@ public static class SolarSystemData
         new Planet("Eris", 2326, 67.78, 0.4407, 44.04, 17.2202, 187.5000, 35.9500, 64.3928),
         new Planet("Haumea", 1632, 43.13, 0.1951, 28.21, 188.1717, 1.1000, 122.1000, 126.4327),
         new Planet("Makemake", 1430, 45.51, 0.1559, 28.98, 156.4388, 16.0000, 79.3000, 117.6118),
+        // NASA NSSDC Pluto Fact Sheet (J2000); mean longitude rate from its 248-year orbit.
+        new Planet("Pluto", 2377, 39.48168677, 0.24880766, 17.14175, 238.92881, 224.06676, 110.30347, 145.207),
     };
 
     //                    id          planeta     diámetro  órbita km   periodo d   fase0 (°)  inclinación (°)  retrógrada
@@ -79,6 +83,24 @@ public static class SolarSystemData
         new Moon("Enceladus", "Saturn",     504,   238000,   1.370218,   0.0,    26.73),
         new Moon("Titan",     "Saturn",    5150,  1221900,  15.945421, 120.0,    26.73),
         new Moon("Triton",    "Neptune",   2707,   354800,   5.876854,   0.0,    28.32, true),
+        // Mean diameters and orbital elements: https://ssd.jpl.nasa.gov/sats/phys_par/
+        // https://ssd.jpl.nasa.gov/sats/elem/ (initial phases and ecliptic tilts are approximations).
+        new Moon("Phobos",    "Mars",       22.16,    9375, 0.3187,   0.0,  25.2),
+        new Moon("Deimos",    "Mars",       12.4,    23457, 1.2625, 180.0,  25.2),
+        new Moon("Metis",     "Jupiter",    43,     128000, 0.294779,  0.0,  3.13),
+        new Moon("Adrastea",  "Jupiter",    16.4,   129000, 0.298260, 90.0,  3.13),
+        new Moon("Amalthea",  "Jupiter",   167,     181400, 0.499918,180.0,  3.13),
+        new Moon("Thebe",     "Jupiter",    98.6,   221900, 0.676105,270.0,  3.13),
+        new Moon("Mimas",     "Saturn",    396.4,   186000, 0.942422,240.0, 26.73),
+        new Moon("Tethys",    "Saturn",   1062.2,   295000, 1.887802,300.0, 26.73),
+        new Moon("Miranda",   "Uranus",    471.6,   129846, 1.413479,  0.0, 97.77),
+        new Moon("Ariel",     "Uranus",   1157.8,   190929, 2.520379, 72.0, 97.77),
+        new Moon("Umbriel",   "Uranus",   1169.4,   265986, 4.144177,144.0, 97.77),
+        new Moon("Titania",   "Uranus",   1577.8,   436298, 8.705869,216.0, 97.77),
+        new Moon("Oberon",    "Uranus",   1522.8,   583511,13.463237,288.0, 97.77),
+        new Moon("Proteus",   "Neptune",   416,     117700, 1.1229, 180.0, 28.32),
+        // Brown & Butler (2018); Holler et al. (2021). Plane orientation simplified for gameplay.
+        new Moon("Dysnomia",  "Eris",      700,      37350,15.785899,  0.0, 78.29),
     };
 
     /// <summary>
@@ -136,14 +158,14 @@ public static class SolarSystemData
     /// <param name="ux">The X offset in Unity units.</param>
     /// <param name="uy">The Y offset in Unity units.</param>
     /// <param name="uz">The Z offset in Unity units.</param>
-    public static void MoonOffset(Moon mo, double days, out double ux, out double uy, out double uz)
+    public static void MoonOffset(Moon mo, double days, out double ux, out double uy, out double uz, bool flatten = false)
     {
         double dir = mo.Retrograde ? -1.0 : 1.0;
         double ang = (mo.Phase0 + dir * 360.0 / mo.PeriodDays * days) * Deg2Rad;
-        double r = mo.OrbitKm * KmToUnits;
+        double r = mo.OrbitKm * KmToUnits * MoonOrbitScale;
         double cx = r * Math.Cos(ang);
         double cz = r * Math.Sin(ang);
-        double t = mo.TiltDeg * Deg2Rad;
+        double t = flatten ? 0.0 : mo.TiltDeg * Deg2Rad;
         ux = cx;
         uy = -cz * Math.Sin(t);
         uz = cz * Math.Cos(t);

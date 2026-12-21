@@ -8041,15 +8041,15 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: NewAssembly::ShipController
   _movementInput: {fileID: 3965223946884534467}
-  _thrustForce: 10000
+  _thrustForce: 20000
   _mouseDegreesPerInput: 4
   _rollTurnRate: 1
   _allowPitchAndRoll: 0
   _levelingDegreesPerSecond: 60
   _cockpitPitchDegrees: 8
-  _brakeForce: 10000
-  _maxForwardSpeed: 100000
-  _maxReverseSpeed: 100000
+  _brakeForce: 20000
+  _maxForwardSpeed: 200000
+  _maxReverseSpeed: 200000
 --- !u!198 &1461651229216550260
 ParticleSystem:
   m_ObjectHideFlags: 0
@@ -10331,6 +10331,7 @@ MonoBehaviour:
   _lightIntensity: 3
   _lightRange: 12
   _plumeLength: 3.5
+  _showParticles: 1
 --- !u!1 &8272922995829414783
 GameObject:
   m_ObjectHideFlags: 0
@@ -10700,7 +10701,7 @@ MonoBehaviour:
     FieldOfView: 63
     OrthographicSize: 5
     NearClipPlane: 0.3
-    FarClipPlane: 3000000
+    FarClipPlane: 6000000
     Dutch: 0
     ModeOverride: 0
     PhysicalProperties:

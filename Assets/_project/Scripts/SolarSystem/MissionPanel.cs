@@ -9,7 +9,7 @@ using UnityEngine.UI;
 /// Se construye por código y maneja ratón, pantalla táctil y atajos de teclado.
 /// Las esquinas redondeadas y los degradados se generan por código (sin imágenes externas).
 /// </summary>
-public class MissionPanel : MonoBehaviour
+public partial class MissionPanel : MonoBehaviour
 {
     static readonly Color Cyan = new Color(0.16f, 0.78f, 1f, 1f);
     static readonly Color Green = new Color(0.2f, 0.92f, 0.6f, 1f);
@@ -22,6 +22,7 @@ public class MissionPanel : MonoBehaviour
         public Text label;
         public Action onClick;
         public Color color;
+        public Vector2 defaultSize;
         public bool visible;
     }
 
@@ -38,7 +39,20 @@ public class MissionPanel : MonoBehaviour
     readonly List<GameObject> _hintCards = new List<GameObject>();
     readonly List<Star> _stars = new List<Star>();
     readonly List<ThemeItem> _themed = new List<ThemeItem>();
-    Btn _primary, _secondary;
+    Btn _primary, _secondary, _tertiary;
+    Text _menuText, _scoreSummary;
+    RectTransform _creditsViewport, _creditsScrollHandle;
+    Text _creditsText;
+    bool _creditsDragging;
+    Vector2 _creditsDragLast;
+    float _creditsOffset, _creditsScrollMax;
+    RectTransform _manualRoot;
+    Image _touchChoice, _gyroChoice, _touchChoiceGlow, _gyroChoiceGlow, _musicChoice;
+    Btn _manualBack;
+    Text _manualTitle, _missionHeading, _missionDescription, _touchTitle, _gyroTitle,
+        _touchDescription, _gyroDescription, _manualControlHeading, _manualNote, _musicLabel, _musicCheck;
+    Action _manualOnBack;
+    const float ManualWidth = 1400f, ManualHeight = 780f;
     class LevelCard { public RectTransform rect; public Image fill; public int level; public Sprite normal, bright; }
     readonly List<LevelCard> _levelCards = new List<LevelCard>();
     Action<int> _onLevel;
@@ -214,8 +228,168 @@ public class MissionPanel : MonoBehaviour
 
         _primary = NewButton("Primary", new Vector2(430f, 86f));
         _secondary = NewButton("Secondary", new Vector2(360f, 86f));
+        _tertiary = NewButton("Tertiary", new Vector2(300f, 86f));
+        _scoreSummary = NewText(_card, "Score Summary", 32, FontStyle.Bold, Cyan, TextAnchor.MiddleCenter,
+            new Vector2(1000f, 100f), new Vector2(0f, -210f));
+        _scoreSummary.gameObject.SetActive(false);
+        _menuText = NewText(_card, "MenuText", 30, FontStyle.Normal, Color.white,
+            TextAnchor.MiddleCenter, new Vector2(1000f, 390f), new Vector2(0f, -55f));
+        _menuText.resizeTextForBestFit = true;
+        _menuText.resizeTextMinSize = 18;
+        _menuText.resizeTextMaxSize = 30;
+        _menuText.verticalOverflow = VerticalWrapMode.Truncate;
+        _menuText.gameObject.SetActive(false);
+        BuildCreditsScroll();
+        _tertiary.rect.gameObject.SetActive(false);
+        BuildManual(root);
+        BuildAlbum(root);
+        BuildHome(root);
 
         canvasObject.SetActive(false);
+    }
+
+    /// <summary>Builds a clipped, scrollable credits area inside the shared menu card.</summary>
+    void BuildCreditsScroll()
+    {
+        _creditsViewport = NewImage(_card, "Credits Viewport", new Vector2(1000f, 410f),
+            new Vector2(0f, -38f), Color.clear).rectTransform;
+        _creditsViewport.gameObject.AddComponent<RectMask2D>();
+        _creditsText = NewText(_creditsViewport, "Credits Text", 36, FontStyle.Normal, Color.white,
+            TextAnchor.UpperLeft, new Vector2(950f, 100f), Vector2.zero);
+        _creditsText.rectTransform.anchorMin = _creditsText.rectTransform.anchorMax = _creditsText.rectTransform.pivot = new Vector2(0.5f, 1f);
+        _creditsText.lineSpacing = 1.15f;
+        _creditsText.verticalOverflow = VerticalWrapMode.Overflow;
+        Img(Solid(3), _creditsViewport, "Credits Scroll Track", new Vector2(7f, 400f), new Vector2(490f, 0f),
+            new Color(0.065f, 0.115f, 0.18f));
+        _creditsScrollHandle = Img(Solid(3), _creditsViewport, "Credits Scroll Handle", new Vector2(7f, 100f),
+            new Vector2(490f, 0f), Cyan).rectTransform;
+        _creditsViewport.gameObject.SetActive(false);
+    }
+
+    /// <summary>Shows the full localized credits at a fixed readable size and resets the scrolling position.</summary>
+    void ShowCreditsScroll(string text)
+    {
+        _menuText.gameObject.SetActive(false);
+        _creditsViewport.gameObject.SetActive(true);
+        _creditsText.text = text;
+        float height = Mathf.Max(_creditsViewport.rect.height, _creditsText.preferredHeight + 20f);
+        _creditsText.rectTransform.sizeDelta = new Vector2(950f, height);
+        _creditsScrollMax = Mathf.Max(0f, height - _creditsViewport.rect.height);
+        _creditsDragging = false;
+        SetCreditsScroll(0f);
+    }
+
+    /// <summary>Moves the credits text within its scrollable area and updates the scrollbar.</summary>
+    void SetCreditsScroll(float offset)
+    {
+        _creditsOffset = Mathf.Clamp(offset, 0f, _creditsScrollMax);
+        _creditsText.rectTransform.anchoredPosition = new Vector2(-9f, _creditsOffset);
+        float height = Mathf.Max(42f, 400f * _creditsViewport.rect.height / _creditsText.rectTransform.rect.height);
+        float fraction = _creditsScrollMax > 0f ? _creditsOffset / _creditsScrollMax : 0f;
+        _creditsScrollHandle.sizeDelta = new Vector2(7f, height);
+        _creditsScrollHandle.anchoredPosition = new Vector2(490f, (0.5f - fraction) * (400f - height));
+    }
+
+    /// <summary>Captures vertical drags over the credits and supports mouse-wheel scrolling without moving the back button.</summary>
+    bool UpdateCreditsScroll(Vector2 pointer, bool click, bool held)
+    {
+        bool inside = RectTransformUtility.RectangleContainsScreenPoint(_creditsViewport, pointer);
+        if (click && inside)
+        {
+            _creditsDragging = true;
+            _creditsDragLast = pointer;
+            return true;
+        }
+        if (_creditsDragging)
+        {
+            if (!held) _creditsDragging = false;
+            else
+            {
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(_creditsViewport, _creditsDragLast, null, out Vector2 previous);
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(_creditsViewport, pointer, null, out Vector2 current);
+                SetCreditsScroll(_creditsOffset + current.y - previous.y);
+                _creditsDragLast = pointer;
+            }
+            return true;
+        }
+        if (inside && Mouse.current != null)
+        {
+            float wheel = Mouse.current.scroll.ReadValue().y;
+            if (Mathf.Abs(wheel) > 0.01f) SetCreditsScroll(_creditsOffset - wheel * 0.65f);
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Builds the compact, responsive flight manual with a mission row and one segmented control selector.
+    /// </summary>
+    void BuildManual(RectTransform root)
+    {
+        Color panel = new Color(0.035f, 0.065f, 0.11f, 1f);
+        Color surface = new Color(0.065f, 0.115f, 0.18f, 1f);
+        Color muted = new Color(0.82f, 0.88f, 0.95f, 1f);
+        _manualRoot = Img(Solid(18), root, "Flight Manual",
+            new Vector2(ManualWidth, ManualHeight), Vector2.zero, new Color(0.15f, 0.48f, 0.64f)).rectTransform;
+        Img(Solid(16), _manualRoot, "Manual Surface", new Vector2(1394f, 774f), Vector2.zero, panel);
+
+        _manualTitle = NewText(_manualRoot, "Manual Title", 54, FontStyle.Bold, Color.white,
+            TextAnchor.MiddleCenter, new Vector2(1280f, 72f), new Vector2(0f, 330f));
+
+        RectTransform mission = Img(Solid(12), _manualRoot, "Mission Row", new Vector2(1300f, 108f),
+            new Vector2(0f, 230f), surface).rectTransform;
+        _missionHeading = NewText(mission, "Mission Heading", 39, FontStyle.Bold, Cyan,
+            TextAnchor.MiddleLeft, new Vector2(1240f, 44f), new Vector2(0f, 27f));
+        _missionDescription = NewText(mission, "Mission Description", 36, FontStyle.Normal, Color.white,
+            TextAnchor.MiddleLeft, new Vector2(1240f, 48f), new Vector2(0f, -20f));
+
+        _manualControlHeading = NewText(_manualRoot, "Choose Controls", 35, FontStyle.Bold, Cyan,
+            TextAnchor.MiddleCenter, new Vector2(1300f, 42f), new Vector2(0f, 148f));
+        RectTransform choices = NewImage(_manualRoot, "Control Selector", new Vector2(1300f, 174f),
+            new Vector2(0f, 40f), Color.clear).rectTransform;
+        _touchChoiceGlow = Img(Solid(24), choices, "Touch Glow", new Vector2(632f, 174f), new Vector2(-326f, 0f), Cyan);
+        _gyroChoiceGlow = Img(Solid(24), choices, "Gyroscope Glow", new Vector2(632f, 174f), new Vector2(326f, 0f), Cyan);
+        Sprite buttonSurface = Rounded(20, Color.white, new Color(0.72f, 0.8f, 0.9f));
+        _touchChoice = Img(buttonSurface, _touchChoiceGlow.transform, "Touch Button", new Vector2(614f, 156f), Vector2.zero, Cyan);
+        _gyroChoice = Img(buttonSurface, _gyroChoiceGlow.transform, "Gyroscope Button", new Vector2(614f, 156f), Vector2.zero, Cyan);
+
+        _touchTitle = NewText(_touchChoice.transform, "Touch Heading", 40, FontStyle.Bold, Color.white,
+            TextAnchor.MiddleCenter, new Vector2(595f, 48f), new Vector2(0f, 45f));
+        _gyroTitle = NewText(_gyroChoice.transform, "Gyroscope Heading", 40, FontStyle.Bold, Color.white,
+            TextAnchor.MiddleCenter, new Vector2(595f, 48f), new Vector2(0f, 45f));
+        _touchDescription = NewText(_touchChoice.transform, "Touch Description", 34, FontStyle.Normal, Color.white,
+            TextAnchor.MiddleCenter, new Vector2(590f, 80f), new Vector2(0f, -24f));
+        _gyroDescription = NewText(_gyroChoice.transform, "Gyroscope Description", 34, FontStyle.Normal, Color.white,
+            TextAnchor.MiddleCenter, new Vector2(590f, 80f), new Vector2(0f, -24f));
+        _touchDescription.lineSpacing = _gyroDescription.lineSpacing = 1.1f;
+
+        _manualNote = NewText(_manualRoot, "Manual Note", 34, FontStyle.Normal, muted,
+            TextAnchor.MiddleCenter, new Vector2(1280f, 115f), new Vector2(0f, -112f));
+        _manualNote.lineSpacing = 1.15f;
+        _musicChoice = Img(Solid(12), _manualRoot, "Music Toggle", new Vector2(500f, 72f),
+            new Vector2(0f, -223f), surface);
+        RectTransform musicBox = Img(Solid(7), _musicChoice.transform, "Music Checkbox", new Vector2(48f, 48f),
+            new Vector2(-198f, 0f), Cyan).rectTransform;
+        Img(Solid(5), musicBox, "Checkbox Interior", new Vector2(40f, 40f), Vector2.zero, panel);
+        _musicCheck = NewText(musicBox, "Checked", 39, FontStyle.Bold, Cyan, TextAnchor.MiddleCenter,
+            new Vector2(48f, 48f), Vector2.zero);
+        _musicLabel = NewText(_musicChoice.transform, "Music Label", 39, FontStyle.Bold, Color.white,
+            TextAnchor.MiddleLeft, new Vector2(390f, 60f), new Vector2(44f, 0f));
+        _manualBack = NewButton("Manual Back", new Vector2(430f, 92f), _manualRoot);
+        _manualRoot.gameObject.SetActive(false);
+    }
+
+    /// <summary>
+    /// Fits the manual into the phone's safe area independently of the shared mission-card animation.
+    /// </summary>
+    void FitManual()
+    {
+        Rect safe = Screen.safeArea;
+        if (safe.width <= 0f || safe.height <= 0f) safe = new Rect(0f, 0f, Screen.width, Screen.height);
+        Vector2 anchor = safe.center / new Vector2(Screen.width, Screen.height);
+        _manualRoot.anchorMin = _manualRoot.anchorMax = anchor;
+        _manualRoot.anchoredPosition = Vector2.zero;
+        float screenScale = 0.96f * Mathf.Min(safe.width / ManualWidth, safe.height / ManualHeight);
+        _manualRoot.localScale = Vector3.one * (screenScale / Mathf.Max(0.01f, _canvas.scaleFactor));
     }
 
     /// <summary>
@@ -284,17 +458,216 @@ public class MissionPanel : MonoBehaviour
     /// <summary>
     /// Creates the visual elements for a mission action button.
     /// </summary>
-    Btn NewButton(string name, Vector2 size)
+    Btn NewButton(string name, Vector2 size, Transform parent = null)
     {
-        Image glow = Img(Solid(24), _card, name + "Glow", size + new Vector2(18f, 18f), Vector2.zero,
+        Image glow = Img(Solid(24), parent != null ? parent : _card, name + "Glow", size + new Vector2(18f, 18f), Vector2.zero,
             new Color(Cyan.r, Cyan.g, Cyan.b, 0.3f));
         Image bg = Img(Rounded(20, Color.white, new Color(0.72f, 0.8f, 0.9f)), glow.transform, name, size, Vector2.zero, Cyan);
         Text label = NewText(bg.transform, "Label", 30, FontStyle.Bold, new Color(0.01f, 0.05f, 0.1f),
             TextAnchor.MiddleCenter, size, Vector2.zero);
-        return new Btn { rect = glow.rectTransform, bg = bg, glow = glow, label = label, color = Cyan };
+        label.resizeTextForBestFit = true;
+        label.resizeTextMinSize = 20;
+        label.resizeTextMaxSize = 30;
+        return new Btn { rect = glow.rectTransform, bg = bg, glow = glow, label = label, color = Cyan, defaultSize = size };
     }
 
     // ---------------------------------------------------------------- API pública
+
+    /// <summary>
+    /// Opens the main menu with actions to start playing, read the instructions or view the credits.
+    /// </summary>
+    public void ShowMainMenu(Action onPlay)
+    {
+        PrepareMenuPage("ASTROPATH", Localization.Text("Explora el sistema solar", "Explore the solar system", "Explora el sistema solar"), "");
+        ShowHome(onPlay);
+        Open();
+    }
+
+    /// <summary>
+    /// Displays the five highest-scoring streaks in descending order, with their dates and completed mission counts.
+    /// </summary>
+    void ShowHistory(Action onPlay)
+    {
+        var records = MissionScoreHistory.Records;
+        string body = string.Empty;
+        for (int i = 0; i < records.Count; i++)
+        {
+            var record = records[i];
+            string date = DateTime.TryParse(record.dateUtc, out DateTime when) ? when.ToLocalTime().ToString("dd/MM/yyyy") : "";
+            string points = Localization.Text("puntos", "points", "punts");
+            string missions = record.streakMissions == 1 ? Localization.Text("misión", "mission", "missió") :
+                Localization.Text("misiones", "missions", "missions");
+            body += $"<b><color=#29CFFF>{i + 1}.   {record.streakTotal} {points}</color></b>  ·  {record.streakMissions} {missions}  ·  {date}\n\n";
+        }
+        if (records.Count == 0) body = Localization.Text("Todavía no tienes ninguna puntuación.", "You do not have a score yet.", "Encara no tens cap puntuació.");
+        PrepareMenuPage(Localization.Text("HISTORIAL", "HISTORY", "HISTORIAL"),
+            Localization.Text("Las cinco mejores rachas", "Your five best streaks", "Les cinc millors ratxes"), body.TrimEnd());
+        _menuText.rectTransform.sizeDelta = new Vector2(1000f, 420f);
+        _menuText.rectTransform.anchoredPosition = new Vector2(0f, -37f);
+        _menuText.resizeTextMaxSize = 30;
+        SetButton(_primary, Localization.Text("VOLVER", "BACK", "TORNAR"), new Vector2(0f, -310f), Cyan, () => ShowMainMenu(onPlay));
+        Open();
+    }
+
+    /// <summary>
+    /// Returns the localized current streak and historical record for the menus.
+    /// </summary>
+    static string ScoreTotals()
+    {
+        return Localization.Text("Racha actual: ", "Current streak: ", "Ratxa actual: ") + MissionScoreHistory.CurrentScore +
+            Localization.Text("   ·   Récord: ", "   ·   Best: ", "   ·   Rècord: ") + MissionScoreHistory.BestScore;
+    }
+
+    /// <summary>
+    /// Lets the player select Spanish, English or Catalan and return to the menu in that language.
+    /// </summary>
+    void ShowLanguageSelect(Action onPlay)
+    {
+        PrepareMenuPage(Localization.Text("IDIOMA", "LANGUAGE", "IDIOMA"),
+            Localization.Text("Elige tu idioma", "Choose your language", "Tria el teu idioma"), "");
+        SetButton(_primary, "ESPAÑOL", new Vector2(0f, 55f), Cyan, () => SelectLanguage(Localization.Language.Spanish, onPlay));
+        SetButton(_secondary, "ENGLISH", new Vector2(0f, -65f), Cyan, () => SelectLanguage(Localization.Language.English, onPlay));
+        SetButton(_tertiary, "CATALÀ", new Vector2(0f, -185f), Cyan, () => SelectLanguage(Localization.Language.Catalan, onPlay));
+        Open();
+    }
+
+    /// <summary>
+    /// Saves the selected language and refreshes the main menu's texts.
+    /// </summary>
+    void SelectLanguage(Localization.Language language, Action onPlay)
+    {
+        Localization.SetLanguage(language);
+        ShowMainMenu(onPlay);
+    }
+
+    /// <summary>
+    /// Displays mission rules and allows the player to choose touch or tilt-based flight controls.
+    /// </summary>
+    void ShowInstructions(Action onPlay)
+    {
+        PrepareMenuPage("", "", "");
+        _manualOnBack = onPlay;
+        _card.gameObject.SetActive(false);
+        _manualRoot.gameObject.SetActive(true);
+        _manualTitle.text = Localization.Text("CÓMO JUGAR", "HOW TO PLAY", "COM ES JUGA");
+        _missionHeading.text = Localization.Text("MISIÓN", "MISSION", "MISSIÓ");
+        _missionDescription.text = Localization.Text("Sigue el radar, llega al destino y evita asteroides.",
+            "Follow the radar, reach the target, dodge asteroids.",
+            "Segueix el radar, arriba al destí i evita asteroides.");
+        _manualControlHeading.text = Localization.Text("ELIGE TU CONTROL", "CHOOSE YOUR CONTROLS", "TRIA ELS CONTROLS");
+        _touchDescription.text = Localization.Text("Arrastra para girar.\nArriba acelera, abajo frena.",
+            "Drag to turn.\nUp accelerates, down brakes.", "Arrossega per girar.\nAmunt accelera, avall frena.");
+        _gyroDescription.text = Localization.Text("Inclina para girar.\nAdelante acelera, atrás frena.",
+            "Tilt to turn.\nForward accelerates, back brakes.", "Inclina per girar.\nEndavant accelera, enrere frena.");
+        _manualNote.text = Localization.Text("Toca el radar para ampliar o volver. Pellizca para ajustar.\nCentra o suelta para mantener la velocidad. Pulsa X para pausar o salir.",
+            "Tap the radar to zoom or reset. Pinch to adjust.\nReturn to neutral or release to keep speed. Tap X to pause or exit.",
+            "Toca el radar per ampliar o tornar. Pessiga per ajustar.\nCentra o deixa anar per mantenir la velocitat. Toca X per pausar o sortir.");
+        _musicLabel.text = Localization.Text("Música", "Music", "Música");
+        SetButton(_manualBack, Localization.Text("VOLVER", "BACK", "TORNAR"), new Vector2(0f, -328f), Cyan,
+            () => ShowMainMenu(_manualOnBack), fontSize: 36);
+        RefreshManualSelection();
+        FitManual();
+        Open();
+    }
+
+    /// <summary>
+    /// Highlights the active flight-control mode and reflects the saved music preference.
+    /// </summary>
+    void RefreshManualSelection()
+    {
+        bool touch = AndroidFlightControls.SelectedMode == AndroidFlightControls.ControlMode.Touch;
+        Color unselected = new Color(0.13f, 0.37f, 0.52f);
+        Color darkText = new Color(0.01f, 0.05f, 0.1f);
+        _touchChoice.color = touch ? Cyan : unselected;
+        _gyroChoice.color = touch ? unselected : Cyan;
+        _touchChoiceGlow.color = new Color(Cyan.r, Cyan.g, Cyan.b, touch ? 0.65f : 0.35f);
+        _gyroChoiceGlow.color = new Color(Cyan.r, Cyan.g, Cyan.b, touch ? 0.35f : 0.65f);
+        _touchTitle.color = _touchDescription.color = touch ? darkText : Color.white;
+        _gyroTitle.color = _gyroDescription.color = touch ? Color.white : darkText;
+        string active = Localization.Text(" · ACTIVO", " · ACTIVE", " · ACTIU");
+        _touchTitle.text = Localization.Text("TÁCTIL", "TOUCH", "TÀCTIL") + (touch ? active : "");
+        _gyroTitle.text = Localization.Text("GIROSCOPIO", "GYROSCOPE", "GIROSCOPI") + (!touch ? active : "");
+        _musicCheck.text = SolarSystemManager.MusicEnabled ? "✓" : "";
+    }
+
+    /// <summary>
+    /// Dispatches taps on the flight-control selector, music checkbox and back button.
+    /// </summary>
+    void UpdateManual(Vector2 pointer, bool click)
+    {
+        if (click)
+        {
+            if (RectTransformUtility.RectangleContainsScreenPoint(_touchChoice.rectTransform, pointer))
+                AndroidFlightControls.SetMode(AndroidFlightControls.ControlMode.Touch);
+            else if (RectTransformUtility.RectangleContainsScreenPoint(_gyroChoice.rectTransform, pointer))
+                AndroidFlightControls.SetMode(AndroidFlightControls.ControlMode.Gyroscope);
+            else if (RectTransformUtility.RectangleContainsScreenPoint(_musicChoice.rectTransform, pointer))
+                SolarSystemManager.SetMusicEnabled(!SolarSystemManager.MusicEnabled);
+            else if (Hover(_manualBack, pointer))
+            {
+                _manualBack.onClick?.Invoke();
+                return;
+            }
+            RefreshManualSelection();
+        }
+        Keyboard keyboard = Keyboard.current;
+        if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
+            ShowMainMenu(_manualOnBack);
+    }
+
+    /// <summary>
+    /// Displays the game's authorship and the credits for its sound and visual resources.
+    /// </summary>
+    void ShowCredits(Action onPlay)
+    {
+        PrepareMenuPage(Localization.Text("CRÉDITOS", "CREDITS", "CRÈDITS"),
+            Localization.Text("Desarrollo y recursos", "Development and assets", "Desenvolupament i recursos"), Localization.Text(
+            "<b>DESARROLLO</b>\nMiguel Martín Sánchez · Proyecto de fin de grado (UOC)\n\n" +
+            "<b>MÚSICA</b> · Call To Adventure — Scott Buckley\n" +
+            "CC BY 4.0 · www.scottbuckley.com.au\n\n" +
+            "<b>TEXTURAS PLANETARIAS</b> · Solar System Scope · CC BY 4.0\n" +
+            "www.solarsystemscope.com/textures/\nTexturas adicionales: www.deviantart.com\n\n" +
+            "<b>RECURSOS DE UNITY</b>\nSF Fighter · HiRezSpaceshipsCreatorFree · SpaceSkies Free\n" +
+            "Breakable Asteroids · Detonator Explosion Framework",
+            "<b>DEVELOPMENT</b>\nMiguel Martín Sánchez · Bachelor's final project (UOC)\n\n" +
+            "<b>MUSIC</b> · Call To Adventure — Scott Buckley\nCC BY 4.0 · www.scottbuckley.com.au\n\n" +
+            "<b>PLANETARY TEXTURES</b> · Solar System Scope · CC BY 4.0\nwww.solarsystemscope.com/textures/\nAdditional textures: www.deviantart.com\n\n" +
+            "<b>UNITY ASSETS</b>\nSF Fighter · HiRezSpaceshipsCreatorFree · SpaceSkies Free\nBreakable Asteroids · Detonator Explosion Framework",
+            "<b>DESENVOLUPAMENT</b>\nMiguel Martín Sánchez · Treball de fi de grau (UOC)\n\n" +
+            "<b>MÚSICA</b> · Call To Adventure — Scott Buckley\nCC BY 4.0 · www.scottbuckley.com.au\n\n" +
+            "<b>TEXTURES PLANETÀRIES</b> · Solar System Scope · CC BY 4.0\nwww.solarsystemscope.com/textures/\nTextures addicionals: www.deviantart.com\n\n" +
+            "<b>RECURSOS DE UNITY</b>\nSF Fighter · HiRezSpaceshipsCreatorFree · SpaceSkies Free\nBreakable Asteroids · Detonator Explosion Framework"));
+        ShowCreditsScroll(_menuText.text);
+        SetButton(_primary, Localization.Text("VOLVER", "BACK", "TORNAR"), new Vector2(0f, -310f), Cyan, () => ShowMainMenu(onPlay));
+        Open();
+    }
+
+    /// <summary>
+    /// Resets the shared panel for a menu or information page and clears its previous actions.
+    /// </summary>
+    void PrepareMenuPage(string title, string subtitle, string body)
+    {
+        _isResult = false;
+        _levelMode = false;
+        _levelCards.Clear();
+        _onLevel = null;
+        SetTheme(Cyan);
+        HideMenuContent();
+        _kicker.text = Localization.Text("CENTRO DE CONTROL", "MISSION CONTROL", "CENTRE DE CONTROL");
+        _title.text = title;
+        _subtitle.text = subtitle;
+        _intro.text = "";
+        _hintsRoot.gameObject.SetActive(false);
+        _factBox.gameObject.SetActive(false);
+        _menuText.rectTransform.sizeDelta = new Vector2(1000f, 390f);
+        _menuText.rectTransform.anchoredPosition = new Vector2(0f, -55f);
+        _menuText.resizeTextMaxSize = 30;
+        _menuText.text = body;
+        _menuText.gameObject.SetActive(!string.IsNullOrEmpty(body));
+        SetButton(_primary, null, Vector2.zero, Cyan, null);
+        SetButton(_secondary, null, Vector2.zero, Cyan, null);
+        SetButton(_tertiary, null, Vector2.zero, Cyan, null);
+    }
 
     /// <summary>
     /// Shows the difficulty cards and stores the callback for level selection.
@@ -303,14 +676,15 @@ public class MissionPanel : MonoBehaviour
     /// <param name="onSelected">The callback that receives the selected level.</param>
     public void ShowLevelSelect(int preselected, Action<int> onSelected)
     {
+        HideMenuContent();
         _isResult = false;
         _levelMode = true;
         _onLevel = onSelected;
         _preselected = Mathf.Clamp(preselected, 1, 3);
         SetTheme(Cyan);
-        _kicker.text = "CENTRO DE CONTROL  ·  ASTROPATH";
-        _title.text = "ELIGE TU NIVEL";
-        _subtitle.text = "¿Hasta dónde quieres llegar?";
+        _kicker.text = Localization.Text("CENTRO DE CONTROL  ·  ASTROPATH", "MISSION CONTROL  ·  ASTROPATH", "CENTRE DE CONTROL  ·  ASTROPATH");
+        _title.text = Localization.Text("ELIGE TU NIVEL", "CHOOSE YOUR LEVEL", "TRIA EL TEU NIVELL");
+        _subtitle.text = Localization.Text("¿Hasta dónde quieres llegar?", "How far do you want to go?", "Fins on vols arribar?");
         _intro.text = "";
 
         _factBox.gameObject.SetActive(false);
@@ -320,12 +694,17 @@ public class MissionPanel : MonoBehaviour
         _levelCards.Clear();
         _themed.RemoveAll(x => x.image == null);
 
-        string[] names = { "EXPLORADOR", "NAVEGANTE", "COMANDANTE" };
+        string[] names = { Localization.Text("EXPLORADOR", "EXPLORER", "EXPLORADOR"),
+            Localization.Text("NAVEGANTE", "NAVIGATOR", "NAVEGANT"),
+            Localization.Text("COMANDANTE", "COMMANDER", "COMANDANT") };
         string[] descriptions =
         {
-            "Solo planetas del sistema solar.",
-            "Planetas y los principales satélites: la Luna, las lunas de Júpiter, Titán y Tritón.",
-            "Cualquier cuerpo celeste: planetas, satélites y planetas enanos."
+            Localization.Text("Solo planetas del sistema solar.", "Planets of the solar system only.", "Només planetes del sistema solar."),
+            Localization.Text("Planetas y los principales satélites de Marte, Júpiter, Saturno, Urano y Neptuno, además de la Luna.",
+                "Planets and major moons of Mars, Jupiter, Saturn, Uranus and Neptune, plus the Moon.",
+                "Planetes i satèl·lits principals de Mart, Júpiter, Saturn, Urà i Neptú, a més de la Lluna."),
+            Localization.Text("Cualquier cuerpo celeste: planetas, satélites y planetas enanos.",
+                "Any celestial destination: planets, moons and dwarf planets.", "Qualsevol destinació celeste: planetes, satèl·lits i planetes nans.")
         };
         for (int i = 0; i < 3; i++)
         {
@@ -363,14 +742,16 @@ public class MissionPanel : MonoBehaviour
     /// <param name="onAccept">The callback invoked when the player accepts the mission.</param>
     public void ShowBriefing(string kindPhrase, string[] hints, Action onAccept)
     {
+        HideMenuContent();
         _levelMode = false;
         _levelCards.Clear();
         _isResult = false;
         SetTheme(Cyan);
-        _kicker.text = "CENTRO DE CONTROL  ·  ASTROPATH";
-        _title.text = "MISIÓN DE VUELO";
-        _subtitle.text = "Tu destino está entre las estrellas";
-        _intro.text = "Aterriza en " + kindPhrase + " que...";
+        _kicker.text = Localization.Text("CENTRO DE CONTROL  ·  ASTROPATH", "MISSION CONTROL  ·  ASTROPATH", "CENTRE DE CONTROL  ·  ASTROPATH");
+        _title.text = Localization.Text("MISIÓN DE VUELO", "FLIGHT MISSION", "MISSIÓ DE VOL");
+        _subtitle.text = ScoreTotals();
+        _intro.text = Localization.Text("Aterriza en ", "Land on ", "Aterra a ") + kindPhrase + Localization.Text(" que...", " that...", " que...");
+        if (Localization.Current == Localization.Language.Catalan) _intro.text = _intro.text.Replace("a el ", "al ");
 
         _factBox.gameObject.SetActive(false);
         _hintsRoot.gameObject.SetActive(true);
@@ -402,7 +783,7 @@ public class MissionPanel : MonoBehaviour
         }
         ApplyThemeColors();
 
-        SetButton(_primary, "COMENZAR MISIÓN", new Vector2(0f, -310f), Cyan, onAccept);
+        SetButton(_primary, Localization.Text("COMENZAR MISIÓN", "START MISSION", "INICIAR MISSIÓ"), new Vector2(0f, -310f), Cyan, onAccept);
         SetButton(_secondary, null, Vector2.zero, Cyan, null);
         Open();
     }
@@ -417,14 +798,16 @@ public class MissionPanel : MonoBehaviour
     /// <param name="fact">The fact text.</param>
     /// <param name="onAnother">The action to start another mission.</param>
     /// <param name="onExit">The action to quit the game.</param>
+    /// <param name="score">The completed mission record used to display the points and streak.</param>
     public void ShowResult(bool success, string heading, string headline, string factTitle, string fact,
-                           Action onAnother, Action onExit)
+                           Action onAnother, Action onExit, MissionScoreHistory.Record score = null)
     {
+        HideMenuContent();
         _levelMode = false;
         _levelCards.Clear();
         _isResult = true;
         SetTheme(success ? Green : Orange);
-        _kicker.text = "INFORME DE MISIÓN";
+        _kicker.text = Localization.Text("INFORME DE MISIÓN", "MISSION REPORT", "INFORME DE MISSIÓ");
         _title.text = heading;
         _subtitle.text = "";
         _intro.text = headline;
@@ -437,8 +820,14 @@ public class MissionPanel : MonoBehaviour
         _factTag.color = _themeColor;
         _factText.text = fact;
 
-        SetButton(_primary, "OTRA MISIÓN", new Vector2(-215f, -310f), _themeColor, onAnother);
-        SetButton(_secondary, "SALIR DEL JUEGO", new Vector2(235f, -310f), new Color(0.6f, 0.68f, 0.8f), onExit);
+        if (score != null)
+        {
+            _scoreSummary.text = Localization.Text("Puntuación obtenida: ", "Score obtained: ", "Puntuació obtinguda: ") + score.streakTotal;
+            _scoreSummary.gameObject.SetActive(true);
+        }
+
+        SetButton(_primary, Localization.Text("OTRA MISIÓN", "ANOTHER MISSION", "UNA ALTRA MISSIÓ"), new Vector2(-215f, -310f), _themeColor, onAnother);
+        SetButton(_secondary, Localization.Text("SALIR DEL JUEGO", "EXIT GAME", "SORTIR DEL JOC"), new Vector2(235f, -310f), new Color(0.6f, 0.68f, 0.8f), onExit);
         Open();
     }
 
@@ -476,18 +865,42 @@ public class MissionPanel : MonoBehaviour
     }
 
     /// <summary>
-    /// Updates the button label, position, accent and callback, or hides the button if it has no label.
+    /// Updates the button size, label, position, accent and callback, restoring default dimensions for other screens.
     /// </summary>
-    void SetButton(Btn b, string text, Vector2 pos, Color color, Action onClick)
+    void SetButton(Btn b, string text, Vector2 pos, Color color, Action onClick, Vector2? size = null, int fontSize = 30)
     {
         b.visible = text != null;
         b.rect.gameObject.SetActive(b.visible);
+        b.onClick = onClick;
         if (!b.visible) return;
+        Vector2 buttonSize = size ?? b.defaultSize;
+        b.rect.sizeDelta = buttonSize + new Vector2(18f, 18f);
+        b.bg.rectTransform.sizeDelta = buttonSize;
+        b.label.rectTransform.sizeDelta = buttonSize;
+        b.label.fontSize = fontSize;
+        b.label.resizeTextMaxSize = fontSize;
         b.label.text = text;
         b.rect.anchoredPosition = pos;
         b.color = color;
-        b.onClick = onClick;
         b.glow.color = new Color(color.r, color.g, color.b, 0.3f);
+    }
+
+    /// <summary>
+    /// Hides the information text and third action before showing a mission screen.
+    /// </summary>
+    void HideMenuContent()
+    {
+        _manualRoot.gameObject.SetActive(false);
+        _albumRoot.gameObject.SetActive(false);
+        _homeRoot.gameObject.SetActive(false);
+        _card.gameObject.SetActive(true);
+        _menuText.gameObject.SetActive(false);
+        _creditsViewport.gameObject.SetActive(false);
+        _creditsDragging = false;
+        _scoreSummary.gameObject.SetActive(false);
+        _scoreSummary.rectTransform.anchoredPosition = new Vector2(0f, -210f);
+        _scoreSummary.rectTransform.sizeDelta = new Vector2(1000f, 100f);
+        SetButton(_tertiary, null, Vector2.zero, Cyan, null);
     }
 
     /// <summary>
@@ -587,20 +1000,44 @@ public class MissionPanel : MonoBehaviour
         Mouse mouse = Mouse.current;
         Vector2 pos = mouse != null ? mouse.position.ReadValue() : new Vector2(-1f, -1f);
         bool click = mouse != null && mouse.leftButton.wasPressedThisFrame;
+        bool pointerHeld = mouse != null && mouse.leftButton.isPressed;
         var touch = Touchscreen.current?.primaryTouch;
-        if (touch != null && touch.press.isPressed)
+        if (touch != null && (touch.press.isPressed || touch.press.wasReleasedThisFrame))
         {
             pos = touch.position.ReadValue();
             click = touch.press.wasPressedThisFrame;
+            pointerHeld = touch.press.isPressed;
         }
         click &= Time.frameCount != _openedFrame;
+
+        if (_homeRoot.gameObject.activeSelf)
+        {
+            FitHome();
+            UpdateHome(pos, click, pulse);
+            return;
+        }
+
+        if (_albumRoot.gameObject.activeSelf)
+        {
+            FitAlbum();
+            UpdateAlbum(pos, click, pointerHeld);
+            return;
+        }
+
+        if (_manualRoot.gameObject.activeSelf)
+        {
+            FitManual();
+            UpdateManual(pos, click);
+            return;
+        }
 
         if (_levelMode)
         {
             UpdateLevelSelect(pos, click, pulse);
             return;
         }
-        Btn[] buttons = { _primary, _secondary };
+        if (_creditsViewport.gameObject.activeSelf && UpdateCreditsScroll(pos, click, pointerHeld)) return;
+        Btn[] buttons = { _primary, _secondary, _tertiary };
         foreach (Btn b in buttons)
         {
             if (!b.visible) continue;
@@ -613,7 +1050,7 @@ public class MissionPanel : MonoBehaviour
         }
 
         Keyboard kb = Keyboard.current;
-        if (kb == null || _primary.onClick == null) return;
+        if (kb == null || !_primary.visible || _primary.onClick == null || Time.frameCount == _openedFrame) return;
         if (!_isResult && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame ||
                            kb.spaceKey.wasPressedThisFrame))
             _primary.onClick();

@@ -9,8 +9,8 @@ public class AsteroidField : MonoBehaviour
     [SerializeField] private List<GameObject> _asteroidPrefab;
 
     const int BandCount = 3;
-    const float VisibleDistance = 4500f;
-    const float UnloadDistance = 5200f;
+    const float VisibleDistance = 6000f;
+    const float UnloadDistance = 6800f;
     const int DistantVerticesPerRock = 6;
 
     sealed class Rock
@@ -21,6 +21,8 @@ public class AsteroidField : MonoBehaviour
         public Quaternion rotation;
         public float scale;
         public float radius;
+        public Vector3 collisionCenter;
+        public Vector3 collisionExtents;
         public bool destroyed;
         public int sector;
     }
@@ -56,7 +58,8 @@ public class AsteroidField : MonoBehaviour
         _managed = true;
         HalfWidth = 850f;
         float circumference = 2f * Mathf.PI * radius;
-        BuildRing(radius, Mathf.CeilToInt(circumference / 135f) * BandCount, 600f, 92f);
+        BuildRing(radius, Mathf.CeilToInt(circumference / 320f) * BandCount, 600f, 145f,
+            minRockRadius: 85f);
         BuildDistantRing();
     }
 
@@ -96,17 +99,19 @@ public class AsteroidField : MonoBehaviour
         {
             int sector = (center + offset + _sectorCount) % _sectorCount;
             if (!_rocks.Exists(rock => rock.sector == sector))
-                BuildRing(_radius, 30, 780f, 110f, sector);
+                BuildRing(_radius, 18, 780f, 155f, sector, 90f);
         }
     }
 
     /// <summary>
     /// Generates deterministic rock positions, rotations and sizes for a ring or an individual belt sector.
     /// </summary>
-    void BuildRing(float radius, int count, float bandSpacing, float maxRockRadius, int sector = 0)
+    void BuildRing(float radius, int count, float bandSpacing, float maxRockRadius, int sector = 0,
+        float minRockRadius = 0f)
     {
         var prefabs = new List<GameObject>();
         var meshRadii = new List<float>();
+        var meshBounds = new List<Bounds>();
         if (_asteroidPrefab != null)
         {
             foreach (GameObject prefab in _asteroidPrefab)
@@ -121,6 +126,7 @@ public class AsteroidField : MonoBehaviour
 
                 prefabs.Add(prefab);
                 meshRadii.Add(meshRadius);
+                meshBounds.Add(bounds);
             }
         }
 
@@ -142,16 +148,24 @@ public class AsteroidField : MonoBehaviour
             float angle = (sector + angleFraction) * (2f * Mathf.PI / sectors);
             float distance = radius + (band - 1) * bandSpacing + Jitter(random, bandSpacing * 0.35f);
             float size = (float)random.NextDouble();
-            float rockRadius = maxRockRadius * Mathf.Lerp(0.14f, 1f, size * size);
+            float rockRadius = minRockRadius > 0f
+                ? Mathf.Lerp(minRockRadius, maxRockRadius, size)
+                : maxRockRadius * Mathf.Lerp(0.14f, 1f, size * size);
             int prefabIndex = random.Next(prefabs.Count);
+            Vector3 position = new Vector3(Mathf.Cos(angle) * distance, Jitter(random, bandSpacing * 0.08f),
+                Mathf.Sin(angle) * distance);
+            Quaternion rotation = Quaternion.Euler(Jitter(random, 180f), Jitter(random, 180f), Jitter(random, 180f));
+            float scale = rockRadius / meshRadii[prefabIndex];
+            Bounds bounds = meshBounds[prefabIndex];
             _rocks.Add(new Rock
             {
                 prefab = prefabs[prefabIndex],
-                position = new Vector3(Mathf.Cos(angle) * distance, Jitter(random, bandSpacing * 0.08f),
-                    Mathf.Sin(angle) * distance),
-                rotation = Quaternion.Euler(Jitter(random, 180f), Jitter(random, 180f), Jitter(random, 180f)),
-                scale = rockRadius / meshRadii[prefabIndex],
+                position = position,
+                rotation = rotation,
+                scale = scale,
                 radius = rockRadius,
+                collisionCenter = position + rotation * (bounds.center * scale),
+                collisionExtents = bounds.extents * (scale * 0.85f),
                 sector = sector
             });
         }
@@ -205,18 +219,33 @@ public class AsteroidField : MonoBehaviour
     }
 
     /// <summary>
-    /// Instantiates a detailed rock at its stored local pose and disables physics contacts for managed fields.
+    /// Spawns a detailed rock at its stored local pose. Managed fields use only the visual mesh because TryHit handles collisions.
     /// </summary>
     void Spawn(Rock rock)
     {
-        rock.instance = Instantiate(rock.prefab, transform);
+        if (_managed)
+        {
+            MeshRenderer source = rock.prefab.GetComponent<MeshRenderer>();
+            rock.instance = new GameObject(rock.prefab.name);
+            rock.instance.layer = rock.prefab.layer;
+            rock.instance.transform.SetParent(transform, false);
+            rock.instance.AddComponent<MeshFilter>().sharedMesh = rock.prefab.GetComponent<MeshFilter>().sharedMesh;
+            MeshRenderer renderer = rock.instance.AddComponent<MeshRenderer>();
+            renderer.sharedMaterials = source.sharedMaterials;
+            renderer.shadowCastingMode = source.shadowCastingMode;
+            renderer.receiveShadows = source.receiveShadows;
+            renderer.lightProbeUsage = source.lightProbeUsage;
+            renderer.reflectionProbeUsage = source.reflectionProbeUsage;
+            renderer.renderingLayerMask = source.renderingLayerMask;
+        }
+        else
+        {
+            rock.instance = Instantiate(rock.prefab, transform);
+            if (rock.instance.TryGetComponent(out Rigidbody body)) body.isKinematic = true;
+        }
+
         rock.instance.transform.SetLocalPositionAndRotation(rock.position, rock.rotation);
         rock.instance.transform.localScale = Vector3.one * rock.scale;
-        if (rock.instance.TryGetComponent(out Rigidbody body))
-        {
-            body.isKinematic = true;
-            if (_managed) body.detectCollisions = false;
-        }
     }
 
     /// <summary>
@@ -261,21 +290,14 @@ public class AsteroidField : MonoBehaviour
         int closestIndex = -1;
         float closestDistance = float.PositiveInfinity;
 
-        // Test the whole movement segment, including rocks not yet loaded for rendering.
+        // Only rendered obstacles can cause a crash. Sweep the entire movement segment
+        // against their rotated mesh bounds to prevent tunnelling and premature impacts.
         for (int i = 0; i < _rocks.Count; i++)
         {
             Rock rock = _rocks[i];
-            if (rock.destroyed) continue;
-
-            Vector3 offset = rock.position - start;
-            float radius = rock.radius + shipRadius;
-            float projection = Vector3.Dot(offset, direction);
-            float perpendicularSquared = offset.sqrMagnitude - projection * projection;
-            if (perpendicularSquared > radius * radius) continue;
-
-            float halfChord = Mathf.Sqrt(radius * radius - perpendicularSquared);
-            float entry = Mathf.Max(0f, projection - halfChord);
-            if (projection + halfChord < 0f || entry > length || entry >= closestDistance) continue;
+            if (rock.destroyed || rock.instance == null || !rock.instance.activeInHierarchy) continue;
+            if (!TryIntersectRock(rock, start, direction, length, shipRadius, out float entry) ||
+                entry >= closestDistance) continue;
 
             closestDistance = entry;
             closestIndex = i;
@@ -296,6 +318,35 @@ public class AsteroidField : MonoBehaviour
         }
         impact = start + direction * closestDistance;
         return true;
+    }
+
+    /// <summary>
+    /// Finds the first contact with an ellipsoid fitted inside the rotated rock mesh, expanded by the ship radius.
+    /// </summary>
+    static bool TryIntersectRock(Rock rock, Vector3 start, Vector3 direction, float length,
+        float shipRadius, out float entry)
+    {
+        entry = 0f;
+        Vector3 axes = rock.collisionExtents + Vector3.one * Mathf.Max(0.01f, shipRadius);
+        float radius = Mathf.Max(axes.x, axes.y, axes.z);
+        Vector3 offset = start - rock.collisionCenter;
+        float nearest = Mathf.Clamp(-Vector3.Dot(offset, direction), 0f, length);
+        if ((offset + direction * nearest).sqrMagnitude > radius * radius) return false;
+
+        Quaternion inverse = Quaternion.Inverse(rock.rotation);
+        Vector3 reciprocalAxes = new Vector3(1f / axes.x, 1f / axes.y, 1f / axes.z);
+        Vector3 localStart = Vector3.Scale(inverse * offset, reciprocalAxes);
+        Vector3 localDirection = Vector3.Scale(inverse * direction, reciprocalAxes);
+        float c = localStart.sqrMagnitude - 1f;
+        if (c <= 0f) return true;
+        float a = localDirection.sqrMagnitude;
+        if (a <= 0f) return false;
+        float b = Vector3.Dot(localStart, localDirection);
+        float discriminant = b * b - a * c;
+        if (b >= 0f || discriminant < 0f) return false;
+
+        entry = (-b - Mathf.Sqrt(discriminant)) / a;
+        return entry >= 0f && entry <= length;
     }
 
     /// <summary>

@@ -8,20 +8,44 @@ using UnityEngine;
 public sealed class Sun2ParticleEffect : MonoBehaviour
 {
     [SerializeField] Material _particleMaterial;
+    ParticleSystem _prominences, _sparks;
 
     /// <summary>
     /// Creates two particle layers for the solar prominences and corona sparks.
     /// </summary>
     void Awake()
     {
-        CreateLayer("Solar Prominences", 850f, 1.4f, 0.075f, 0.012f, 0.035f, 1800, 0.2f, 0.5f);
-        CreateLayer("Solar Corona Sparks", 420f, 2.4f, 0.026f, 0.005f, 0.016f, 1400, 0.11f, 0.3f);
+        _prominences = CreateLayer("Solar Prominences", 850f, 1.4f, 0.075f, 0.012f, 0.035f, 1800, 0.2f, 0.5f);
+        _sparks = CreateLayer("Solar Corona Sparks", 420f, 2.4f, 0.026f, 0.005f, 0.016f, 1400, 0.11f, 0.3f);
+    }
+
+    /// <summary>
+    /// Gradually introduces the solar particle layers as the ship approaches the visible surface.
+    /// </summary>
+    /// <param name="distanceInDiameters">The real distance from the ship to the Sun's center, measured in solar diameters.</param>
+    public void SetDetail(float distanceInDiameters)
+    {
+        float detail = Mathf.InverseLerp(4f, 1.5f, distanceInDiameters);
+        UpdateEmission(_prominences, 850f * detail);
+        UpdateEmission(_sparks, 420f * detail);
+    }
+
+    /// <summary>
+    /// Updates the emission rate and starts or stops the layer without leaving particles visible at long range.
+    /// </summary>
+    void UpdateEmission(ParticleSystem particles, float rate)
+    {
+        if (particles == null) return;
+        var emission = particles.emission;
+        emission.rateOverTime = rate;
+        if (rate > 0f && !particles.isPlaying) particles.Play();
+        else if (rate <= 0f && particles.isPlaying) particles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
     }
 
     /// <summary>
     /// Builds a looping solar particle layer with the supplied emission, motion and size settings.
     /// </summary>
-    void CreateLayer(string layerName, float emissionRate, float lifetime, float speed,
+    ParticleSystem CreateLayer(string layerName, float emissionRate, float lifetime, float speed,
                      float minSize, float maxSize, int maxParticles, float noiseStrength, float noiseFrequency)
     {
         GameObject layer = new GameObject(layerName);
@@ -68,7 +92,8 @@ public sealed class Sun2ParticleEffect : MonoBehaviour
         renderer.sharedMaterial = _particleMaterial;
         renderer.sortingFudge = 1f;
 
-        particles.Play();
+        particles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        return particles;
     }
 
     /// <summary>

@@ -1,207 +1,235 @@
-using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
-using Gyroscope = UnityEngine.InputSystem.Gyroscope;
 
 public sealed class AndroidFlightControls : MonoBehaviour, IMovementControls
 {
-    const float FullTiltDegrees = 28f;
-    const float TiltDeadZone = 3f;
-    const float TouchSteeringFraction = 0.15f;
-    const float ThrottleTouchPadding = 0.055f;
-    const float ThrottleDeadZone = 0.0075f;
+    const float GestureDeadZone = 0.0075f;
     const float FullThrottleDrag = 0.085f;
-    const float CockpitTouchHeight = 0.36f;
+    const float FullSteeringDrag = 0.15f;
+    const float TiltDeadZone = 5f;
+    const float FullTilt = 28f;
+    const float CalibrationSeconds = 0.4f;
+    const float SensorTimeout = 2f;
     public const float TurnDegreesPerSecond = 110f;
 
-    readonly List<Renderer> _throttleRenderers = new List<Renderer>();
-    Camera _cockpitCamera;
-    TouchControl _throttleTouch;
-    int _throttleTouchId;
-    Vector2 _throttleStart;
-    AttitudeSensor _attitude;
-    Gyroscope _gyroscope;
-    Quaternion _neutral;
+    public enum ControlMode { Touch, Gyroscope }
+    const string ControlPreference = "Astropath.FlightControl";
+
+    Sensor _tiltSensor;
+    Vector3 _filteredGravity, _neutralGravity;
     ScreenOrientation _orientation;
-    bool _hasNeutral, _wasFlying;
-    float _yaw;
+    float _calibrationTime, _invalidSensorTime;
+    bool _calibrated, _hasGravity, _sensorFallback;
+
+    TouchControl _flightTouch;
+    int _flightTouchId;
+    Vector2 _dragStart;
 
     public float ThrustAmount { get; private set; }
-    public float YawAmount => _yaw;
+    public float YawAmount { get; private set; }
     public float PitchAmount => 0f;
     public float RollAmount => 0f;
 
-    /// <summary>
-    /// Finds the cockpit throttle handles and caches their renderers for touch hit testing.
-    /// </summary>
-    void Awake()
-    {
-        AnimateCockpitControls cockpit = GetComponentInChildren<AnimateCockpitControls>(true);
-        if (cockpit == null || cockpit.Throttles == null) return;
+    public static ControlMode SelectedMode =>
+        (ControlMode)Mathf.Clamp(PlayerPrefs.GetInt(ControlPreference, (int)ControlMode.Touch), 0, 1);
 
-        foreach (Transform throttle in cockpit.Throttles)
-            if (throttle != null) _throttleRenderers.AddRange(throttle.GetComponentsInChildren<Renderer>());
+    /// <summary>
+    /// Remembers the control mode selected in the flight manual.
+    /// </summary>
+    public static void SetMode(ControlMode mode)
+    {
+        PlayerPrefs.SetInt(ControlPreference, (int)mode);
+        PlayerPrefs.Save();
     }
 
     /// <summary>
-    /// Samples throttle and steering, enables available sensors, and recalibrates after flight starts or screen orientation changes.
+    /// Samples both components of a flight touch so steering and throttle can be controlled simultaneously.
     /// </summary>
     /// <param name="canFly">Whether flight input is currently permitted.</param>
     public void Sample(bool canFly)
     {
         ThrustAmount = 0f;
+        YawAmount = 0f;
+
         if (!canFly)
         {
-            _wasFlying = false;
-            _throttleTouch = null;
-            _yaw = 0f;
+            _flightTouch = null;
+            ResetTilt();
             return;
         }
 
-        if (_attitude != AttitudeSensor.current || _gyroscope != Gyroscope.current)
+        if (SelectedMode == ControlMode.Gyroscope && !_sensorFallback)
         {
-            _attitude = AttitudeSensor.current;
-            _gyroscope = Gyroscope.current;
-            if (_attitude != null) InputSystem.EnableDevice(_attitude);
-            if (_gyroscope != null) InputSystem.EnableDevice(_gyroscope);
-            _hasNeutral = false;
+            if (SampleTilt()) return;
+        }
+        else if (SelectedMode == ControlMode.Touch)
+        {
+            ResetTilt();
         }
 
-        bool recenter = !_wasFlying || _orientation != Screen.orientation;
-        _wasFlying = true;
-        _orientation = Screen.orientation;
-        if (recenter)
-        {
-            _hasNeutral = false;
-            _throttleTouch = null;
-        }
-
-        float dragYaw = SampleTouches();
-        float yaw = ReadYaw(dragYaw);
-        _yaw = recenter ? 0f : Mathf.Lerp(_yaw, yaw, 1f - Mathf.Exp(-12f * Time.unscaledDeltaTime));
+        SampleTouch();
     }
 
     /// <summary>
-    /// Captures a finger that touches a throttle handle, converts its vertical drag to thrust, and reads touch steering when sensors are unavailable.
+    /// Reads one finger and independently converts horizontal drag into yaw and vertical drag into throttle.
     /// </summary>
-    float SampleTouches()
+    void SampleTouch()
     {
         Touchscreen screen = Touchscreen.current;
         if (screen == null)
         {
-            _throttleTouch = null;
-            return 0f;
+            _flightTouch = null;
+            return;
         }
 
-        if (_throttleTouch != null &&
-            (!_throttleTouch.press.isPressed || _throttleTouch.touchId.ReadValue() != _throttleTouchId))
-            _throttleTouch = null;
+        int activeTouches = 0;
+        bool radarTouch = false;
+        foreach (TouchControl touch in screen.touches)
+        {
+            if (!touch.press.isPressed) continue;
+            activeTouches++;
+            radarTouch |= CockpitHud.IsRadarPointer(touch.startPosition.ReadValue());
+        }
+        if (activeTouches >= 2 && radarTouch)
+        {
+            _flightTouch = null;
+            return;
+        }
+        if (_flightTouch != null &&
+            (!_flightTouch.press.isPressed || _flightTouch.touchId.ReadValue() != _flightTouchId))
+            _flightTouch = null;
 
-        if (_throttleTouch == null && SolarSystemManager.Instance?.ShowFlightHud == true)
+        if (_flightTouch == null)
         {
             foreach (TouchControl touch in screen.touches)
             {
                 if (!touch.press.wasPressedThisFrame || !touch.press.isPressed) continue;
-                Vector2 start = touch.startPosition.ReadValue();
-                if (!TouchesThrottle(start)) continue;
+                if (CockpitHud.IsRadarPointer(touch.startPosition.ReadValue())) continue;
 
-                _throttleTouch = touch;
-                _throttleTouchId = touch.touchId.ReadValue();
-                _throttleStart = start;
+                _flightTouch = touch;
+                _flightTouchId = touch.touchId.ReadValue();
+                _dragStart = touch.startPosition.ReadValue();
                 break;
             }
         }
 
-        if (_throttleTouch != null)
-        {
-            float drag = (_throttleTouch.position.ReadValue().y - _throttleStart.y) / Screen.height;
-            ThrustAmount = Mathf.Sign(drag) * Mathf.InverseLerp(ThrottleDeadZone, FullThrottleDrag, Mathf.Abs(drag));
-        }
+        if (_flightTouch == null) return;
 
-        if (_attitude != null || _gyroscope != null) return 0f;
-
-        foreach (TouchControl touch in screen.touches)
-        {
-            if (touch == _throttleTouch || !touch.press.isPressed) continue;
-            float delta = touch.position.ReadValue().x - touch.startPosition.ReadValue().x;
-            return Mathf.Clamp(delta / (Screen.width * TouchSteeringFraction), -1f, 1f);
-        }
-        return 0f;
+        Vector2 drag = _flightTouch.position.ReadValue() - _dragStart;
+        float deadZonePixels = Screen.height * GestureDeadZone;
+        YawAmount = Mathf.Sign(drag.x) * Mathf.InverseLerp(deadZonePixels, Screen.width * FullSteeringDrag, Mathf.Abs(drag.x));
+        ThrustAmount = Mathf.Sign(drag.y) * Mathf.InverseLerp(deadZonePixels, Screen.height * FullThrottleDrag, Mathf.Abs(drag.y));
     }
 
     /// <summary>
-    /// Accepts touches on the lower cockpit console or padded screen bounds around a visible throttle handle.
+    /// Samples gravity-based orientation, calibrates a neutral pose, and maps signed tilts to steering and throttle.
     /// </summary>
-    bool TouchesThrottle(Vector2 point)
+    /// <returns>True when the sensor mode is active, including while calibration is in progress.</returns>
+    bool SampleTilt()
     {
-        // The console remains usable when a widescreen phone crops the modeled handles.
-        if (point.y <= Screen.height * CockpitTouchHeight) return true;
-
-        if (_cockpitCamera == null) _cockpitCamera = Camera.main;
-        if (_cockpitCamera == null) return false;
-
-        Vector2 padding = Vector2.one * (Screen.height * ThrottleTouchPadding);
-        foreach (Renderer handle in _throttleRenderers)
+        // Prefer the device's fused gravity sensor. A rotation vector also provides
+        // gravity without integrating angular velocity or relying on magnetic heading.
+        Sensor sensor = GravitySensor.current;
+        if (sensor == null) sensor = AttitudeSensor.current;
+        if (sensor == null) sensor = Accelerometer.current;
+        if (sensor == null)
         {
-            if (handle == null || !handle.enabled || !handle.gameObject.activeInHierarchy) continue;
-
-            Bounds bounds = handle.localBounds;
-            Vector2 min = new Vector2(float.PositiveInfinity, float.PositiveInfinity);
-            Vector2 max = new Vector2(float.NegativeInfinity, float.NegativeInfinity);
-            for (int corner = 0; corner < 8; corner++)
-            {
-                var localPoint = new Vector3(
-                    (corner & 1) == 0 ? bounds.min.x : bounds.max.x,
-                    (corner & 2) == 0 ? bounds.min.y : bounds.max.y,
-                    (corner & 4) == 0 ? bounds.min.z : bounds.max.z);
-                Vector3 projected = _cockpitCamera.WorldToScreenPoint(handle.transform.TransformPoint(localPoint));
-                if (projected.z < _cockpitCamera.nearClipPlane) continue;
-                min = Vector2.Min(min, projected);
-                max = Vector2.Max(max, projected);
-            }
-
-            if (!float.IsPositiveInfinity(min.x) && Rect.MinMaxRect(
-                min.x - padding.x, min.y - padding.y, max.x + padding.x, max.y + padding.y).Contains(point))
-                return true;
+            _sensorFallback = true;
+            return false;
         }
-        return false;
+
+        if (_tiltSensor != sensor || _orientation != Screen.orientation)
+        {
+            ResetTilt();
+            _tiltSensor = sensor;
+            _orientation = Screen.orientation;
+        }
+        if (!sensor.enabled) InputSystem.EnableDevice(sensor);
+
+        Vector3 gravity;
+        if (sensor is GravitySensor gravitySensor)
+            gravity = gravitySensor.gravity.ReadValue();
+        else if (sensor is AttitudeSensor attitudeSensor)
+        {
+            Quaternion attitude = attitudeSensor.attitude.ReadValue();
+            gravity = Quaternion.Dot(attitude, attitude) > 0.5f
+                ? Quaternion.Inverse(attitude) * Vector3.back : Vector3.zero;
+        }
+        else
+            gravity = ((Accelerometer)sensor).acceleration.ReadValue();
+
+        float magnitude = gravity.magnitude;
+        if (float.IsNaN(magnitude) || float.IsInfinity(magnitude) || magnitude < 0.4f || magnitude > 1.8f)
+        {
+            _invalidSensorTime += Time.unscaledDeltaTime;
+            if (_invalidSensorTime < SensorTimeout) return true;
+            ResetTilt();
+            _sensorFallback = true;
+            return false;
+        }
+        _invalidSensorTime = 0f;
+        gravity /= magnitude;
+
+        if (!InputSystem.settings.compensateForScreenOrientation)
+        {
+            float angle = _orientation == ScreenOrientation.LandscapeLeft ? 90f :
+                _orientation == ScreenOrientation.LandscapeRight ? -90f :
+                _orientation == ScreenOrientation.PortraitUpsideDown ? 180f : 0f;
+            gravity = Quaternion.AngleAxis(angle, Vector3.forward) * gravity;
+        }
+
+        float blend = 1f - Mathf.Exp(-8f * Time.unscaledDeltaTime);
+        _filteredGravity = _hasGravity ? Vector3.Lerp(_filteredGravity, gravity, blend).normalized : gravity;
+        _hasGravity = true;
+
+        if (!_calibrated)
+        {
+            _calibrationTime += Time.unscaledDeltaTime;
+            _neutralGravity = _filteredGravity;
+            _calibrated = _calibrationTime >= CalibrationSeconds;
+            return true;
+        }
+
+        // Reject extreme poses instead of letting an overturned phone jump across an angle wrap.
+        if (Vector3.Dot(_neutralGravity, _filteredGravity) < 0.35f)
+            return true;
+
+        float sideways = Mathf.Asin(Mathf.Clamp(_filteredGravity.x, -1f, 1f)) * Mathf.Rad2Deg -
+            Mathf.Asin(Mathf.Clamp(_neutralGravity.x, -1f, 1f)) * Mathf.Rad2Deg;
+        float neutralPitch = Mathf.Atan2(-_neutralGravity.z, -_neutralGravity.y) * Mathf.Rad2Deg;
+        float currentPitch = Mathf.Atan2(-_filteredGravity.z, -_filteredGravity.y) * Mathf.Rad2Deg;
+        float forward = Mathf.DeltaAngle(neutralPitch, currentPitch);
+
+        YawAmount = TiltAmount(sideways);
+        ThrustAmount = TiltAmount(forward);
+        return true;
     }
 
     /// <summary>
-    /// Clears flight input and resets calibration state when the app loses focus.
+    /// Converts a relative tilt to a bounded input with a neutral dead zone.
     /// </summary>
+    static float TiltAmount(float degrees)
+    {
+        return Mathf.Sign(degrees) * Mathf.InverseLerp(TiltDeadZone, FullTilt, Mathf.Abs(degrees));
+    }
+
+    /// <summary>
+    /// Clears the neutral reference so the next flight or orientation change recalibrates the device.
+    /// </summary>
+    void ResetTilt()
+    {
+        _tiltSensor = null;
+        _calibrationTime = _invalidSensorTime = 0f;
+        _calibrated = _hasGravity = _sensorFallback = false;
+    }
+
+    /// <summary>
+    /// Clears the active drag when the app loses focus so flight resumes with a fresh touch.
+    /// </summary>
+    /// <param name="hasFocus">Whether the app currently has focus.</param>
     void OnApplicationFocus(bool hasFocus)
     {
         if (!hasFocus) Sample(false);
-    }
-
-    /// <summary>
-    /// Maps relative device tilt or gyroscope rotation to a signed steering value, with touch input as a fallback.
-    /// </summary>
-    /// <param name="dragYaw">The touch steering value to use if no sensor is available.</param>
-    /// <returns>A signed steering amount from minus one to one.</returns>
-    float ReadYaw(float dragYaw)
-    {
-        if (_attitude != null)
-        {
-            Quaternion attitude = _attitude.attitude.ReadValue();
-            if (Quaternion.Dot(attitude, attitude) < 0.5f) return 0f;
-            if (!_hasNeutral)
-            {
-                _neutral = attitude;
-                _hasNeutral = true;
-            }
-
-            Vector3 deviceUp = (Quaternion.Inverse(_neutral) * attitude) * Vector3.up;
-            float tilt = Mathf.Atan2(deviceUp.x, deviceUp.y) * Mathf.Rad2Deg;
-            float amount = Mathf.InverseLerp(TiltDeadZone, FullTiltDegrees, Mathf.Abs(tilt));
-            return Mathf.Sign(tilt) * amount;
-        }
-
-        if (_gyroscope != null)
-            return Mathf.Clamp(_gyroscope.angularVelocity.ReadValue().z, -1f, 1f);
-
-        return dragYaw;
     }
 }

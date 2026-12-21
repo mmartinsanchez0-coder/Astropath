@@ -8,6 +8,7 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
     [SerializeField, Min(0f)] float _lightIntensity = 3f;
     [SerializeField, Min(0f)] float _lightRange = 12f;
     [SerializeField, Min(0f)] float _plumeLength = 2.5f;
+    [SerializeField] bool _showParticles = true;
 
     Light[] _lights;
     LensFlareComponentSRP[] _flares;
@@ -40,9 +41,12 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
         _outerFlames = new Transform[count];
         _innerFlames = new Transform[count];
         _runtimeFlare = CreateRuntimeFlare();
-        _particleTexture = CreateSoftGlowTexture();
-        _particleMaterial = CreateParticleMaterial(_particleTexture);
-        if (_particleMaterial != null) _flightParticles = CreateFlightParticles();
+        if (_showParticles)
+        {
+            _particleTexture = CreateSoftGlowTexture();
+            _particleMaterial = CreateParticleMaterial(_particleTexture);
+            if (_particleMaterial != null) _flightParticles = CreateFlightParticles();
+        }
         _outerFlameMaterial = CreateFlameMaterial(new Color(1f, 0.42f, 0.12f, 0.38f));
         _innerFlameMaterial = CreateFlameMaterial(new Color(1f, 0.82f, 0.5f, 0.52f));
 
@@ -77,13 +81,16 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
             flare.useOcclusion = false;
             _flares[index] = flare;
 
-            var plumeObject = new GameObject("Engine Exhaust");
-            plumeObject.transform.SetParent(engine, false);
-            plumeObject.transform.localPosition = new Vector3(0f, 0f, exhaustStartZ);
-            plumeObject.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
-            ParticleSystem plume = plumeObject.AddComponent<ParticleSystem>();
-            ConfigurePlume(plume);
-            _plumes[index] = plume;
+            if (_showParticles)
+            {
+                var plumeObject = new GameObject("Engine Exhaust");
+                plumeObject.transform.SetParent(engine, false);
+                plumeObject.transform.localPosition = new Vector3(0f, 0f, exhaustStartZ);
+                plumeObject.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+                ParticleSystem plume = plumeObject.AddComponent<ParticleSystem>();
+                ConfigurePlume(plume);
+                _plumes[index] = plume;
+            }
 
             _outerFlames[index] = CreateFlameMesh(engine, "Engine Flame Outer", 0.48f,
                 new Color(1f, 0.7f, 0.3f, 0.35f), new Color(1f, 0.22f, 0.06f, 0.08f),
@@ -118,6 +125,8 @@ public sealed class EngineAccelerationVfx : MonoBehaviour
             float width = Mathf.Lerp(0.2f, 1f, amount);
             _outerFlames[i].localScale = new Vector3(width, width, length * amount);
             _innerFlames[i].localScale = new Vector3(width, width, length * amount * 0.82f);
+            if (_plumes[i] == null) continue;
+
             var emission = _plumes[i].emission;
             emission.rateOverTime = 60f * amount;
             if (amount > 0.01f && !_plumes[i].isPlaying) _plumes[i].Play();
