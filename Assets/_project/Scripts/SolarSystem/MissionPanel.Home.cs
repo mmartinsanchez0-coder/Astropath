@@ -19,7 +19,7 @@ public partial class MissionPanel
     float _homeLayoutScale;
     float _homePlanetYaw;
     Text _homeKicker, _homeSubtitle, _homeNotice;
-    Btn _homePlay, _homeInstructions, _homeAlbum, _homeHistory, _homeLanguage, _homeCredits;
+    Btn _homePlay, _homeInstructions, _homeAlbum, _homeHistory, _homeLanguage, _homeCredits, _homeExit;
     Btn[] _homeButtons;
 
     /// <summary>Builds a two-column home screen with the Astropath identity, a rotating planet and navigation buttons.</summary>
@@ -94,7 +94,8 @@ public partial class MissionPanel
         _homeInstructions = NewButton("Home Instructions", new Vector2(720f, 98f), _homeContent);
         _homeLanguage = NewButton("Home Language", new Vector2(178f, 66f), _homeContent);
         _homeCredits = NewButton("Home Credits", new Vector2(178f, 66f), _homeContent);
-        _homeButtons = new[] { _homePlay, _homeAlbum, _homeHistory, _homeInstructions, _homeLanguage, _homeCredits };
+        _homeExit = NewButton("Home Exit", new Vector2(720f, 90f), _homeContent);
+        _homeButtons = new[] { _homePlay, _homeAlbum, _homeHistory, _homeInstructions, _homeLanguage, _homeCredits, _homeExit };
 
         _homeAlbum.label.rectTransform.anchoredPosition = new Vector2(0f, -30f);
         _homeHistory.label.rectTransform.anchoredPosition = new Vector2(0f, -30f);
@@ -333,6 +334,8 @@ public partial class MissionPanel
             () => ShowLanguageSelect(onPlay), 27);
         ConfigureHomeButton(_homeCredits, Localization.Text("CRÉDITOS", "CREDITS", "CRÈDITS"), new Vector2(662f, 325f), HomeButtonColor,
             () => ShowCredits(onPlay), 27);
+        ConfigureHomeButton(_homeExit, Localization.Text("Salir del juego", "Exit game", "Sortir del joc"),
+            new Vector2(390f, -237f), HomeButtonColor, SolarSystemManager.ExitGame, 34);
         FitHome();
     }
 

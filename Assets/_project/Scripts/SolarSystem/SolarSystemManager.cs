@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using UnityEngine;
 using Unity.Cinemachine;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 /// <summary>
@@ -102,6 +103,9 @@ public class SolarSystemManager : MonoBehaviour
     const string MusicPreference = "Astropath.MusicEnabled";
     public static bool MusicEnabled => PlayerPrefs.GetInt(MusicPreference, 1) != 0;
     int _missionLevel = 1;
+    const int NewMissionsBetweenRepeats = 4;
+    const string NewMissionCountPreference = "Astropath.NewMissionsSinceRepeat";
+    const string LastMissionTargetPreference = "Astropath.LastMissionTarget";
     [Tooltip("Activa la sincronización vertical (evita el tirón por frames irregulares con la nave a gran velocidad)")]
     [SerializeField] bool _forceVSync = true;
     [Header("Cinemática de despegue")]
@@ -169,6 +173,7 @@ public class SolarSystemManager : MonoBehaviour
     bool _asteroidCrashInBelt;
     bool _restoreKinematic;
     double _sequenceStartTime;
+    int _sequenceStartFrame;
     double _sequenceDuration;
     double _sequenceStartX, _sequenceStartY, _sequenceStartZ;
     double _sequenceTargetX, _sequenceTargetY, _sequenceTargetZ;
@@ -1237,8 +1242,9 @@ public class SolarSystemManager : MonoBehaviour
         _sequenceStartRotation = _ship.rotation;
         _sequenceTargetRotation = targetRotation;
         _sequenceStartTime = Time.timeAsDouble;
+        _sequenceStartFrame = Time.frameCount;
         _sequenceDuration = Math.Max(0.1, duration);
-        ShowFlightStatus(sequence == FlightSequence.Takeoff ? Localization.Text("Despegando", "Taking off", "Enlairament") :
+        ShowFlightStatus(sequence == FlightSequence.Takeoff ? Localization.Text("Toca para saltar", "Tap to skip", "Toca per saltar") :
             Localization.Text("Aterrizando", "Landing", "Aterratge"),
                          (float)_sequenceDuration);
 
@@ -1261,12 +1267,30 @@ public class SolarSystemManager : MonoBehaviour
     }
 
     /// <summary>
+    /// Detects a fresh tap or click during takeoff, ignoring the briefing acceptance and pause menu input.
+    /// </summary>
+    bool TakeoffSkipRequested()
+    {
+        if (_flightSequence != FlightSequence.Takeoff || Time.frameCount == _sequenceStartFrame ||
+            MobileExitMenu.BlocksInput) return false;
+
+        if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame) return true;
+        Touchscreen screen = Touchscreen.current;
+        if (screen != null)
+        {
+            foreach (var touch in screen.touches)
+                if (touch.press.wasPressedThisFrame) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
     /// Advances the automatic flight and camera motion, then starts free flight or shows the landing outcome at completion.
     /// </summary>
     void UpdateFlightSequence()
     {
         double elapsed = Time.timeAsDouble - _sequenceStartTime;
-        float progress = Mathf.Clamp01((float)(elapsed / _sequenceDuration));
+        float progress = TakeoffSkipRequested() ? 1f : Mathf.Clamp01((float)(elapsed / _sequenceDuration));
         bool isTakeoff = _flightSequence == FlightSequence.Takeoff;
         float turnStart = _takeoffPassTime - TakeoffTurnLead;
         float turnEnd = _takeoffPassTime + TakeoffTurnTail;
@@ -1421,7 +1445,7 @@ public class SolarSystemManager : MonoBehaviour
 
     // Nivel 1: planetas. Nivel 2: + satélites principales. Nivel 3: cualquier cuerpo celeste.
     /// <summary>
-    /// Filters destinations by level and range, prioritizes undiscovered bodies, then presents the selected target's clues.
+    /// Filters destinations by level and range, schedules occasional revisits, and presents the selected target's clues.
     /// </summary>
     void OnLevelSelected(int level)
     {
@@ -1446,9 +1470,18 @@ public class SolarSystemManager : MonoBehaviour
             if (CelestialAlbum.IsDiscovered(candidate.id)) discovered.Add(candidate);
             else undiscovered.Add(candidate);
         }
-        // When both groups are available, repeat a completed destination approximately once every five missions.
+        // Avoid consecutive destinations whenever the selected level offers an alternative.
+        string previousTarget = PlayerPrefs.GetString(LastMissionTargetPreference, string.Empty);
+        if (undiscovered.Count + discovered.Count > 1)
+        {
+            undiscovered.RemoveAll(candidate => candidate.id == previousTarget);
+            discovered.RemoveAll(candidate => candidate.id == previousTarget);
+        }
+
+        // Schedule one repeat after four new missions, postponing it when no suitable discovered body is available.
+        int newMissions = PlayerPrefs.GetInt(NewMissionCountPreference, 0);
         List<Body> destinations = undiscovered.Count == 0 ||
-            (discovered.Count > 0 && UnityEngine.Random.value < 0.2f) ? discovered : undiscovered;
+            (discovered.Count > 0 && newMissions >= NewMissionsBetweenRepeats) ? discovered : undiscovered;
         if (destinations.Count == 0)
         {
             _missionPanel?.Hide();
@@ -1464,11 +1497,17 @@ public class SolarSystemManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Closes the briefing and starts Earth's takeoff after the player accepts the mission.
+    /// Records the accepted destination for future mission selection, closes the briefing and starts Earth's takeoff.
     /// </summary>
     void AcceptMission()
     {
         if (_flightSequence != FlightSequence.MissionBriefing) return;
+        // Advance the repeat schedule only when the player accepts the destination.
+        int newMissions = Mathf.Clamp(PlayerPrefs.GetInt(NewMissionCountPreference, 0), 0, NewMissionsBetweenRepeats);
+        PlayerPrefs.SetInt(NewMissionCountPreference, CelestialAlbum.IsDiscovered(_missionTargetId) ? 0 :
+            Mathf.Min(newMissions + 1, NewMissionsBetweenRepeats));
+        PlayerPrefs.SetString(LastMissionTargetPreference, _missionTargetId);
+        PlayerPrefs.Save();
         MissionScoreHistory.BeginMission(_missionLevel, _missionTargetId);
         ConfigureMissionAsteroidCrossings();
         _missionPanel?.Hide();
@@ -1600,6 +1639,8 @@ public class SolarSystemManager : MonoBehaviour
         else if (_flightSequence == FlightSequence.Takeoff || _flightSequence == FlightSequence.Landing)
         {
             UpdateFlightSequence();
+            if (_flightSequence == FlightSequence.FreeFlight)
+                shiftedOrigin |= ShiftOriginIfNeeded();
             // CameraManager.Start can run after SolarSystemManager.Start and
             // reset the shot to the cockpit. Reassert the external cinematic view.
             if (_flightSequence == FlightSequence.Takeoff)

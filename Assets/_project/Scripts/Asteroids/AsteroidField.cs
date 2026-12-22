@@ -227,7 +227,8 @@ public class AsteroidField : MonoBehaviour
         {
             MeshRenderer source = rock.prefab.GetComponent<MeshRenderer>();
             rock.instance = new GameObject(rock.prefab.name);
-            rock.instance.layer = rock.prefab.layer;
+            int asteroidLayer = LayerMask.NameToLayer("Asteroid");
+            rock.instance.layer = asteroidLayer >= 0 ? asteroidLayer : rock.prefab.layer;
             rock.instance.transform.SetParent(transform, false);
             rock.instance.AddComponent<MeshFilter>().sharedMesh = rock.prefab.GetComponent<MeshFilter>().sharedMesh;
             MeshRenderer renderer = rock.instance.AddComponent<MeshRenderer>();
@@ -289,6 +290,7 @@ public class AsteroidField : MonoBehaviour
         Vector3 direction = length > 0f ? path / length : Vector3.zero;
         int closestIndex = -1;
         float closestDistance = float.PositiveInfinity;
+        Camera flightCamera = Camera.main;
 
         // Only rendered obstacles can cause a crash. Sweep the entire movement segment
         // against their rotated mesh bounds to prevent tunnelling and premature impacts.
@@ -298,6 +300,9 @@ public class AsteroidField : MonoBehaviour
             if (rock.destroyed || rock.instance == null || !rock.instance.activeInHierarchy) continue;
             if (!TryIntersectRock(rock, start, direction, length, shipRadius, out float entry) ||
                 entry >= closestDistance) continue;
+            if (!rock.instance.TryGetComponent(out Renderer visual) || !visual.enabled ||
+                visual.forceRenderingOff || (flightCamera != null &&
+                (flightCamera.cullingMask & (1 << rock.instance.layer)) == 0)) continue;
 
             closestDistance = entry;
             closestIndex = i;

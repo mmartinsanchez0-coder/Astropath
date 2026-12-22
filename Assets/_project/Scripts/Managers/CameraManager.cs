@@ -72,6 +72,9 @@ public class CameraManager : MonoBehaviour
     {
         _brain = FindAnyObjectByType<CinemachineBrain>();
         if (_brain == null) return;
+        int asteroidLayer = LayerMask.NameToLayer("Asteroid");
+        if (asteroidLayer >= 0 && _brain.TryGetComponent(out Camera outputCamera))
+            outputCamera.cullingMask |= 1 << asteroidLayer;
         if (_virtualCameras != null && _virtualCameras.Count > 0 && _virtualCameras[0] != null)
             _cockpitVcam = _virtualCameras[0].GetComponentInChildren<CinemachineCamera>(true);
         _brain.UpdateMethod = CinemachineBrain.UpdateMethods.ManualUpdate;
@@ -122,10 +125,11 @@ public class CameraManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Selects the external follow camera.
+    /// Selects the external follow camera and optionally requests an immediate cut.
     /// </summary>
-    public void ShowFollowCamera()
+    public void ShowFollowCamera(bool cut = false)
     {
+        _cutOnNextUpdate |= cut;
         SetActiveCamera(VirtualCameras.FollowCamera);
     }
 
