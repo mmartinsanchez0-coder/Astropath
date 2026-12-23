@@ -9,6 +9,7 @@ public partial class MissionPanel
     const int AlbumColumns = 4;
     const float AlbumRowHeight = 225f;
     const float AlbumFactsTop = 438f;
+    const float AlbumRotationDegreesPerSecond = 18f;
     static readonly Color AlbumSurface = new Color(0.065f, 0.115f, 0.18f);
     static readonly Color AlbumMuted = new Color(0.78f, 0.87f, 0.94f);
 
@@ -336,7 +337,7 @@ public partial class MissionPanel
         else ShowMainMenu(_albumOnPlay);
     }
 
-    /// <summary>Handles taps on album navigation and drags that rotate the portrait or scroll the detail page.</summary>
+    /// <summary>Handles album navigation, automatically rotates the detail portrait and allows manual rotation or scrolling.</summary>
     void UpdateAlbum(Vector2 pointer, bool click, bool held)
     {
         if (UnityEngine.InputSystem.Keyboard.current?.escapeKey.wasPressedThisFrame == true)
@@ -344,7 +345,16 @@ public partial class MissionPanel
             ReturnFromAlbum();
             return;
         }
-        if (_albumSelected != null && HandleAlbumDetailGesture(pointer, click, held)) return;
+        if (_albumSelected != null)
+        {
+            bool handlingGesture = HandleAlbumDetailGesture(pointer, click, held);
+            if (_albumGesture != AlbumGesture.Rotate)
+            {
+                _albumYaw = Mathf.Repeat(_albumYaw + AlbumRotationDegreesPerSecond * Time.unscaledDeltaTime, 360f);
+                ApplyAlbumRotation();
+            }
+            if (handlingGesture) return;
+        }
         if (_albumSelected == null && HandleAlbumGridGesture(pointer, click, held)) return;
         if (!click) return;
         if (Hover(_albumBack, pointer))
